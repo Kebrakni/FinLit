@@ -23,6 +23,12 @@ nonisolated final class Categorizer {
         if matches(bankType, #"^(withdrawals|снятие)\b"#) {
             return Evidence(category: .cashWithdrawals, reason: L10n.text("Банк указал снятие наличных"))
         }
+        if matches(bankType, #"^(receipt from your account|transfer to your account)\b"#) {
+            return Evidence(category: .internalTransfers, reason: L10n.text("Перемещение денег между собственными счетами или внесение наличных"))
+        }
+        if matches(bankType, #"^credit proceeds\b"#) {
+            return Evidence(category: .loans, reason: L10n.text("Платёж по кредиту или рассрочке"))
+        }
         let atmDeposit = matches(bankType, #"^(replenishment|пополнение)\b"#)
             && containsAny(text, ["at kaspi atm", "in the kaspi terminal"])
         if atmDeposit || containsAny(text, ["kaspi deposit", "пополнение депозита", "депозит", "from my current account kaspi pay"]) {
@@ -113,7 +119,7 @@ nonisolated final class Categorizer {
         if containsAny(text, [
             "wolt", "yandex.eda", "kfc", "popeyes", "starbucks",
             "cafe", "coffee", "кофейн", "ресторан",
-            "bal samsa", "бал самса", "онигири", "нори",
+            "bal samsa", "бал самса", "онигири", "нори","burger king", "mcdonalds","burger",
             "prime kitchen", "hardee", "самса", "шаурма", "pizza", "пицц"
         ]) {
             return .cafes

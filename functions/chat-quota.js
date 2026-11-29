@@ -49,6 +49,9 @@ function createBudget({ store, upstreamFetch, now = () => new Date(), limit = DA
           if (Number.isSafeInteger(reported) && reported >= 0) charged = reported;
           else if (!response.ok) charged = 0;
           return response;
+        } catch (error) {
+          if (error.beforeUpstream) charged = 0;
+          throw error;
         } finally {
           // On an ambiguous timeout/missing usage retain the reservation;
           // the upstream may have completed and incurred token usage.
@@ -64,7 +67,7 @@ function createBudget({ store, upstreamFetch, now = () => new Date(), limit = DA
 }
 
 let service;
-function getService() {
+function getService(upstreamFetch = (...args) => fetch(...args)) {
   if (service) return service;
   const { initializeApp, getApps } = require("firebase-admin/app");
   const { getFirestore } = require("firebase-admin/firestore");
@@ -82,7 +85,7 @@ function getService() {
       });
     },
   };
-  const budget = createBudget({ store, upstreamFetch: (...args) => fetch(...args) });
+  const budget = createBudget({ store, upstreamFetch });
   service = { ...budget, async user(request) {
     const token = /^Bearer (\S+)$/u.exec(request.headers?.authorization || "")?.[1];
     if (!token) throw quotaError("Для AI-чата нужен профиль приложения. Обновите приложение и попробуйте снова.", 401);

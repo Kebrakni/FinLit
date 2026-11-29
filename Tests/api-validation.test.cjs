@@ -14,6 +14,7 @@ function api(fetch) {
       if (name === "./localization") return require("../functions/localization");
       if (name === "./category-policy") return require("../functions/category-policy");
       if (name === "./category-audit") return require("../functions/category-audit");
+      if (name === "./ai-capacity") return { getCapacity: () => ({ fetch }) };
       if (name === "./chat-quota") return { getService: () => ({ user: async () => "test-user", fetchFor: () => fetch }) };
       throw Error(name);
     },
@@ -51,7 +52,7 @@ test("English audit localizes deterministic evidence and consent errors", async 
   const call = api(async (_, options) => {
     assert.match(JSON.parse(options.body).messages[1].content, /Response language: English/);
     return { ok: true, json: async () => ({ choices: [{ message: { tool_calls: [{ function: {
-      name: "audit_categories", arguments: JSON.stringify({ assessments: [{ id: "a", category: "shopping", needsReview: false, reason: "Merchant" }] }),
+      name: "audit_categories", arguments: JSON.stringify({ assessments: [{ id: "1", category: "shopping", needsReview: false, reason: "Merchant" }] }),
     } }] } }] }) };
   });
   const headers = { "x-tengely-ai-consent": "2026-11-17-v1", "x-tengely-language": "en" };
@@ -77,7 +78,7 @@ test("Every financial AI route refuses missing/outdated consent before model cal
 test("Category audit endpoint returns only proposals for provided operations", async () => {
   const call = api(async () => ({ ok: true, json: async () => ({ choices: [{ message: { tool_calls: [{ function: {
     name: "audit_categories", arguments: JSON.stringify({ assessments: [
-      { id: "a", category: "cafes", needsReview: false, reason: "Это кафе", amount: 10000 },
+      { id: "1", category: "cafes", needsReview: false, reason: "Это кафе", amount: 10000 },
       { id: "invented", category: "food", needsReview: true, reason: "Invented" },
     ] }),
   } }] } }] }) }));

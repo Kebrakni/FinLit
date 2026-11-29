@@ -22,6 +22,7 @@ final class AppStorage {
     init(defaults: UserDefaults = .standard) { self.defaults = defaults }
 
     private let goalKey             = "goal_key_v1"
+    private let goalCycleKey        = "goal_cycle_v1"
     private let challengesKey       = "challenges_key_v1"
     private let battleKey           = "battle_participants_v1"
     private let allTransactionsKey  = "all_transactions_v2"
@@ -34,27 +35,110 @@ final class AppStorage {
 
     // MARK: - Goal
 
+    private struct GoalCycle: Codable {
+        var goal: Goal?
+        var completedSavings: Double
+        var firstDay: Date?
+        var existingFirstDayIDs: Set<String>
+    }
+
+    private func loadGoalCycle() -> GoalCycle {
+        if let data = defaults.data(forKey: goalCycleKey),
+           let cycle = try? JSONDecoder().decode(GoalCycle.self, from: data) { return cycle }
+        let previous = defaults.data(forKey: goalKey).flatMap { try? JSONDecoder().decode(Goal.self, from: $0) }
+        return GoalCycle(goal: previous ?? Goal(title: "New Phone", targetAmount: 350_000, savedAmount: 0, deadline: nil),
+                         completedSavings: 0, firstDay: nil, existingFirstDayIDs: [])
+    }
+
+    private func saveGoalCycle(_ cycle: GoalCycle) -> Bool {
+        guard let data = try? JSONEncoder().encode(cycle) else { return false }
+        defaults.set(data, forKey: goalCycleKey)
+        NotificationCenter.default.post(name: .pdfNetSavingsUpdated, object: nil)
+        return true
+    }
+
+    func loadActiveGoal() -> Goal? { loadGoalCycle().goal }
+
     func loadGoal() -> Goal {
-        if let data = defaults.data(forKey: goalKey),
-           let goal = try? JSONDecoder().decode(Goal.self, from: data) { return goal }
-        return Goal(title: "New Phone", targetAmount: 350_000, savedAmount: 0, deadline: nil)
+        loadActiveGoal() ?? Goal(title: "", targetAmount: 350_000, savedAmount: 0, deadline: nil)
+    }
+
+    private func isValidGoal(_ goal: Goal) -> Bool {
+        goal.targetAmount.isFinite && goal.targetAmount > 0 && goal.targetAmount <= Transaction.maximumAmount
+            && goal.savedAmount.isFinite && goal.savedAmount >= 0 && goal.savedAmount <= Transaction.maximumAmount
+            && !goal.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
 
     func saveGoal(_ goal: Goal) {
-        guard goal.targetAmount.isFinite, goal.targetAmount > 0, goal.targetAmount <= Transaction.maximumAmount,
-              goal.savedAmount.isFinite, goal.savedAmount >= 0, goal.savedAmount <= Transaction.maximumAmount,
-              !goal.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
-        if let data = try? JSONEncoder().encode(goal) {
-            defaults.set(data, forKey: goalKey)
-            NotificationCenter.default.post(name: .pdfNetSavingsUpdated, object: nil)
-        }
+        var cycle = loadGoalCycle()
+        guard cycle.goal != nil, isValidGoal(goal) else { return }
+        cycle.goal = goal
+        _ = saveGoalCycle(cycle)
     }
 
-    /// `Goal.savedAmount` stores only money entered manually. Statement savings
-    /// are derived from imported transactions so recalculation cannot add them
-    /// repeatedly to the persisted goal.
+    @discardableResult
+    func completeGoal() -> Bool {
+        let cycle = loadGoalCycle()
+        guard let goal = cycle.goal else { return false }
+        let savings = combinedSavings(for: cycle)
+        guard savings >= goal.targetAmount else { return false }
+        return archiveGoal(cycle, savings: savings)
+    }
+
+    @discardableResult
+    func deleteGoal() -> Bool {
+        let cycle = loadGoalCycle()
+        guard cycle.goal != nil else { return false }
+        return archiveGoal(cycle, savings: combinedSavings(for: cycle))
+    }
+
+    private func archiveGoal(_ previous: GoalCycle, savings: Double) -> Bool {
+        var cycle = previous
+        cycle.completedSavings += savings
+        cycle.goal = nil
+        cycle.firstDay = nil
+        cycle.existingFirstDayIDs = []
+        return saveGoalCycle(cycle)
+    }
+
+    @discardableResult
+    func createGoal(_ goal: Goal, now: Date = Date()) -> Bool {
+        var cycle = loadGoalCycle()
+        guard cycle.goal == nil, isValidGoal(goal) else { return false }
+        var newGoal = goal
+        newGoal.savedAmount = 0
+        let day = Calendar.current.startOfDay(for: now)
+        cycle.goal = newGoal
+        cycle.firstDay = day
+        // Statements carry day dates. Exclude rows already on the device for
+        // the first day while allowing new rows from that date and later.
+        cycle.existingFirstDayIDs = Set(loadAllTransactions().filter { Calendar.current.isDate($0.date, inSameDayAs: day) }.map(\.id))
+        return saveGoalCycle(cycle)
+    }
+
+    func loadGoalStatementSavings() -> Double { statementSavings(for: loadGoalCycle()) }
+
+    private func statementSavings(for cycle: GoalCycle) -> Double {
+        guard cycle.goal != nil else { return 0 }
+        guard let day = cycle.firstDay else { return max(loadPDFNetSavings(), 0) }
+        let net = loadAllTransactions().reduce(0.0) { total, row in
+            guard row.date >= day, !cycle.existingFirstDayIDs.contains(row.id) else { return total }
+            return total + row.amount
+        }
+        return max(net, 0)
+    }
+
+    private func combinedSavings(for cycle: GoalCycle) -> Double {
+        max(cycle.goal?.savedAmount ?? 0, 0) + statementSavings(for: cycle)
+    }
+
     func loadCombinedSavings() -> Double {
-        max(loadGoal().savedAmount, 0) + max(loadPDFNetSavings(), 0)
+        combinedSavings(for: loadGoalCycle())
+    }
+
+    func loadLifetimeSavings() -> Double {
+        let cycle = loadGoalCycle()
+        return cycle.completedSavings + combinedSavings(for: cycle)
     }
 
     func loadGoalIncludingStatementSavings() -> Goal {
@@ -149,11 +233,15 @@ final class AppStorage {
 
     /// Both clean AI results and user decisions are reusable only while the
     /// exact operation has not changed. Pending proposals need no repeat call.
-    func transactionsForCategoryAudit() -> [Transaction] {
+    func transactionsForCategoryAudit(statementIDs: Set<String>? = nil) -> [Transaction] {
         let records = loadCategoryReviews()
         return loadAllTransactions().filter { transaction in
+            if let statementIDs, !statementIDs.contains(transaction.id) { return false }
             if let record = records[transaction.id], record.snapshot.matches(transaction) { return false }
-            return LearnedCategoryRules.manualCategory(for: transaction.merchant, details: transaction.details, defaults: defaults) != transaction.category
+            if statementIDs != nil { return true }
+            let knownCategory = LearnedCategoryRules.manualCategory(for: transaction.merchant, details: transaction.details, defaults: defaults)
+                ?? Categorizer.evidence(merchant: transaction.merchant, details: transaction.details)?.category
+            return knownCategory != transaction.category
         }.sorted { $0.date > $1.date }
     }
 
@@ -466,7 +554,7 @@ final class AppStorage {
         var participants = loadBattleParticipants()
         let myId = "me_local"
         let goal = loadGoal()
-        let combinedSavings = max(net, 0) + max(goal.savedAmount, 0)
+        let combinedSavings = loadCombinedSavings()
         if let idx = participants.firstIndex(where: { $0.id == myId }) {
             participants[idx].savedAmount = combinedSavings
             participants[idx].targetAmount = goal.targetAmount

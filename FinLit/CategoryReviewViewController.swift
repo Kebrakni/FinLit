@@ -1,18 +1,25 @@
 import UIKit
 
 final class CategoryReviewViewController: UITableViewController {
+    private let statementIDs: Set<String>?
     private var items: [CategoryReviewItem] = []
     private var rememberChoices: [String: Bool] = [:]
     private let header = UIView()
     private let headerStack = UIStackView()
     private let summary = UILabel()
+    private let queueStatus = UILabel()
     private let status = UILabel()
+    private let progressBar = UIProgressView(progressViewStyle: .default)
+    private let activity = UIActivityIndicatorView(style: .medium)
     private let scanButton = UIButton(type: .system)
     private var task: Task<Void, Never>?
     private var runID: UUID?
     var onChange: (() -> Void)?
 
-    init() { super.init(style: .plain) }
+    init(statementIDs: Set<String>? = nil) {
+        self.statementIDs = statementIDs
+        super.init(style: .plain)
+    }
     required init?(coder: NSCoder) { fatalError() }
     deinit { task?.cancel() }
 
@@ -47,6 +54,10 @@ final class CategoryReviewViewController: UITableViewController {
         summary.font = FinLitTheme.font(23, weight: .bold, style: .title2)
         summary.numberOfLines = 0
         summary.adjustsFontForContentSizeCategory = true
+        queueStatus.font = FinLitTheme.font(14, style: .subheadline)
+        queueStatus.numberOfLines = 0
+        queueStatus.textColor = .secondaryLabel
+        queueStatus.adjustsFontForContentSizeCategory = true
         let detail = UILabel()
         detail.text = L10n.text("Подтвердите категорию или исправьте её. Суммы останутся прежними. Можно запомнить выбор для того же продавца и типа платежа.")
         detail.font = FinLitTheme.font(14, style: .subheadline)
@@ -58,41 +69,50 @@ final class CategoryReviewViewController: UITableViewController {
         status.textColor = .secondaryLabel
         FinLitTheme.configurePrimaryButton(scanButton, title: L10n.text("Проверить с AI"), image: "sparkles")
         scanButton.addTarget(self, action: #selector(scan), for: .touchUpInside)
-        [summary, detail, scanButton, status].forEach { headerStack.addArrangedSubview($0) }
+        progressBar.progressTintColor = FinLitTheme.accent
+        progressBar.isHidden = true
+        progressBar.accessibilityLabel = L10n.text("Прогресс проверки")
+        activity.color = FinLitTheme.accent
+        let statusRow = UIStackView(arrangedSubviews: [activity, status])
+        statusRow.spacing = 8
+        statusRow.alignment = .center
+        [summary, queueStatus, detail, scanButton, progressBar, statusRow].forEach { headerStack.addArrangedSubview($0) }
         header.addSubview(headerStack)
+        let column = header.contentColumn(in: header.layoutMarginsGuide, padding: 0, maxWidth: 680)
+        header.directionalLayoutMargins = .init(top: 0, leading: 20, bottom: 0, trailing: 20)
         NSLayoutConstraint.activate([
             headerStack.topAnchor.constraint(equalTo: header.topAnchor, constant: 18),
-            headerStack.leadingAnchor.constraint(equalTo: header.leadingAnchor, constant: 20),
-            headerStack.trailingAnchor.constraint(equalTo: header.trailingAnchor, constant: -20),
+            headerStack.leadingAnchor.constraint(equalTo: column.leadingAnchor),
+            headerStack.trailingAnchor.constraint(equalTo: column.trailingAnchor),
             headerStack.bottomAnchor.constraint(equalTo: header.bottomAnchor, constant: -18)
         ])
-        tableView.tableHeaderView = header
     }
 
     private func sizeHeader() {
-        let width = tableView.bounds.width
-        guard width > 0 else { return }
-        let height = header.systemLayoutSizeFitting(CGSize(width: width, height: 0), withHorizontalFittingPriority: .required, verticalFittingPriority: .fittingSizeLevel).height
-        if abs(header.frame.height - height) > 0.5 || header.frame.width != width {
-            header.frame = CGRect(x: 0, y: 0, width: width, height: height)
-            tableView.tableHeaderView = header
-        }
+        tableView.fitTableHeader(header)
     }
 
     private func reloadItems() {
-        items = AppStorage.shared.categoryReviewItems()
-        let remaining = AppStorage.shared.transactionsForCategoryAudit().count
-        summary.text = items.isEmpty ? (remaining > 0 ? L10n.text("Проверим распределение") : L10n.text("Всё разобрано")) : L10n.text("Ждут вашего решения: {0}", String(describing: items.count))
+        items = AppStorage.shared.categoryReviewItems().filter { statementIDs?.contains($0.id) ?? true }
+        let available = AppStorage.shared.transactionsForCategoryAudit(statementIDs: statementIDs)
+        let remaining = available.count
+        summary.text = L10n.text("Предложений к рассмотрению: {0}", String(items.count))
+        queueStatus.text = remaining > 0
+            ? L10n.text("Операций в очереди на AI-проверку: {0}", String(remaining))
+            : L10n.text("Очередь на AI-проверку пуста.")
         if runID == nil {
-            scanButton.configuration?.title = L10n.text("Проверить с AI")
+            scanButton.configuration?.title = remaining > 0
+                ? L10n.text("Проверить с AI · {0}", String(remaining)) : L10n.text("Проверить с AI")
             scanButton.configuration?.showsActivityIndicator = false
+            activity.stopAnimating()
+            scanButton.isHidden = remaining == 0
             scanButton.isEnabled = remaining > 0
-            if status.text == nil {
-                status.text = remaining > 0 ? L10n.text("AI ещё не проверил {0} операций. Полученные предложения и ваши решения сохраняются.", String(describing: remaining)) : L10n.text("Все текущие операции проверены. Новые платежи появятся после импорта.")
-            }
+            status.isHidden = status.text?.isEmpty ?? true
         }
         if items.isEmpty {
-            let empty = FinLitEmptyStateView(symbol: "checkmark.shield", title: L10n.text("Спорных операций пока нет"), detail: remaining > 0 ? L10n.text("Запустите проверку выше: AI найдёт сомнительные категории.") : L10n.text("Ваши решения сохранены."))
+            let empty = FinLitEmptyStateView(symbol: "checkmark.shield", title: L10n.text("Пока нет предложений"), detail: remaining > 0
+                ? L10n.text("Здесь появятся операции, категории которых AI предложит изменить или уточнить.")
+                : L10n.text("Операций, требующих вашего решения, сейчас нет."))
             empty.frame = CGRect(x: 0, y: 0, width: tableView.bounds.width, height: 250)
             tableView.tableFooterView = empty
         } else { tableView.tableFooterView = nil }
@@ -101,13 +121,20 @@ final class CategoryReviewViewController: UITableViewController {
         onChange?()
     }
 
+    private func auditRows(from rows: [Transaction]) -> [Transaction] {
+        let pending = Set(items.map(\.id))
+        let disputed = rows.filter { pending.contains($0.id) }
+        return disputed + rows.filter { !pending.contains($0.id) }
+    }
+
     @objc private func scan() {
         if runID != nil { stopScan(); return }
         Task { @MainActor [weak self] in
-            guard let self else { return }
+            guard let self, self.runID == nil else { return }
+            self.scanButton.isEnabled = false
             guard await AIConsent.request(from: self, reconsider: !AIPrivacyPreferences().isAllowed) else {
                 self.status.text = L10n.text("AI выключен. Можно подтвердить или исправить категории вручную.")
-                self.sizeHeader()
+                self.reloadItems()
                 return
             }
             self.beginScan()
@@ -116,12 +143,18 @@ final class CategoryReviewViewController: UITableViewController {
 
     private func beginScan() {
         guard runID == nil else { return }
-        let rows = AppStorage.shared.transactionsForCategoryAudit()
-        guard !rows.isEmpty else { return }
+        let rows = auditRows(from: AppStorage.shared.transactionsForCategoryAudit(statementIDs: statementIDs))
+        guard !rows.isEmpty else { reloadItems(); return }
         let id = UUID()
         runID = id
+        let existingSuggestionIDs = Set(items.map(\.id))
         scanButton.configuration?.title = L10n.text("Остановить проверку")
-        scanButton.configuration?.showsActivityIndicator = true
+        scanButton.isEnabled = true
+        progressBar.progress = 0
+        progressBar.isHidden = false
+        progressBar.accessibilityValue = "0%"
+        activity.startAnimating()
+        status.isHidden = false
         status.text = L10n.text("AI проверяет категории · 0 из {0}", String(describing: rows.count))
         sizeHeader()
         task = Task { [weak self] in
@@ -133,14 +166,27 @@ final class CategoryReviewViewController: UITableViewController {
                     self.reloadItems()
                 }, progress: { [weak self] checked, total in
                     guard let self, self.runID == id else { return }
-                    self.status.text = L10n.text("AI проверил {0} из {1} операций", String(describing: checked), String(describing: total))
+                    let fraction = Float(checked) / Float(total)
+                    let percentage = fraction.formatted(.percent.precision(.fractionLength(0)).locale(L10n.locale))
+                    self.status.text = L10n.text("AI проверил {0} из {1} операций", String(checked), String(total)) + " · " + percentage
+                    self.progressBar.setProgress(fraction, animated: true)
+                    self.progressBar.accessibilityValue = percentage
+                    self.sizeHeader()
+                }, onRequest: { [weak self] batch, batchCount in
+                    guard let self, self.runID == id else { return }
+                    let checked = self.status.text ?? ""
+                    let waiting = L10n.text("Ждём ответ AI · группа {0} из {1}", String(batch), String(batchCount))
+                    self.status.text = checked + "\n" + waiting
                     self.sizeHeader()
                 })
                 guard let self, self.runID == id, !Task.isCancelled else { return }
                 self.runID = nil
                 let incomplete = rows.count - result.checkedCount
+                let newSuggestions = self.items.filter { !existingSuggestionIDs.contains($0.id) }.count
+                let outcome = L10n.text("Проверено {0} из {1}. Новых предложений: {2}.",
+                    String(result.checkedCount), String(rows.count), String(newSuggestions))
                 self.status.text = result.errorMessage.map { L10n.text("Проверено {0} из {1}. {2} Нажмите проверку ещё раз, чтобы продолжить.", String(describing: result.checkedCount), String(describing: rows.count), String(describing: $0)) }
-                    ?? (incomplete > 0 ? L10n.text("Проверено {0} из {1}. Для остальных не получен полный ответ; их можно проверить повторно.", String(describing: result.checkedCount), String(describing: rows.count)) : L10n.text("Проверено {0} операций. AI ничего не меняет без вашего решения.", String(describing: result.checkedCount)))
+                    ?? (incomplete > 0 ? outcome + " " + L10n.text("Для остальных операций можно продолжить проверку.") : outcome)
                 self.reloadItems()
             } catch {
                 guard let self, self.runID == id, !Task.isCancelled else { return }
@@ -164,6 +210,10 @@ final class CategoryReviewViewController: UITableViewController {
         if saved == nil {
             present(FinLitNoticeSheet(title: L10n.text("Операция уже изменилась"), detail: L10n.text("Список обновлён. Проверьте актуальные данные перед выбором категории.")), animated: true)
         } else {
+            if runID == nil {
+                status.text = L10n.text("Категория подтверждена: {0}", category.displayName)
+                progressBar.isHidden = true
+            }
             UISelectionFeedbackGenerator().selectionChanged()
             UIAccessibility.post(notification: .announcement, argument: L10n.text("Категория подтверждена: {0}", String(describing: category.displayName)))
         }
@@ -196,11 +246,12 @@ private final class CategoryReviewCell: UITableViewCell {
         [card, stack].forEach { $0.translatesAutoresizingMaskIntoConstraints = false }
         contentView.addSubview(card)
         card.addSubview(stack)
+        let column = contentView.contentColumn(in: contentView.safeAreaLayoutGuide, padding: 16, maxWidth: 688)
         NSLayoutConstraint.activate([
             card.topAnchor.constraint(equalTo: contentView.topAnchor, constant: 8),
             card.bottomAnchor.constraint(equalTo: contentView.bottomAnchor, constant: -8),
-            card.leadingAnchor.constraint(equalTo: contentView.leadingAnchor, constant: 16),
-            card.trailingAnchor.constraint(equalTo: contentView.trailingAnchor, constant: -16),
+            card.leadingAnchor.constraint(equalTo: column.leadingAnchor),
+            card.trailingAnchor.constraint(equalTo: column.trailingAnchor),
             stack.topAnchor.constraint(equalTo: card.topAnchor, constant: 18),
             stack.bottomAnchor.constraint(equalTo: card.bottomAnchor, constant: -18),
             stack.leadingAnchor.constraint(equalTo: card.leadingAnchor, constant: 18),

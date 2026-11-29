@@ -35,14 +35,15 @@ final class FinancialToolsViewController: UIViewController {
         containerView.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(segmentedControl)
         view.addSubview(containerView)
+        let column = view.contentColumn(in: view.safeAreaLayoutGuide)
         NSLayoutConstraint.activate([
             segmentedControl.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor, constant: 10),
-            segmentedControl.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 14),
-            segmentedControl.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -14),
+            segmentedControl.leadingAnchor.constraint(equalTo: column.leadingAnchor, constant: 14),
+            segmentedControl.trailingAnchor.constraint(equalTo: column.trailingAnchor, constant: -14),
             segmentedControl.heightAnchor.constraint(equalToConstant: 36),
             containerView.topAnchor.constraint(equalTo: segmentedControl.bottomAnchor, constant: 8),
-            containerView.leadingAnchor.constraint(equalTo: view.leadingAnchor),
-            containerView.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            containerView.leadingAnchor.constraint(equalTo: column.leadingAnchor),
+            containerView.trailingAnchor.constraint(equalTo: column.trailingAnchor),
             containerView.bottomAnchor.constraint(equalTo: view.bottomAnchor),
         ])
     }
@@ -301,6 +302,8 @@ private final class FinanceCalendarViewController: UIViewController,
     private let collectionView: UICollectionView
     private let summaryLabel = UILabel()
     private let tableView = UITableView(frame: .zero, style: .plain)
+    private let calendarHeader = UIView()
+    private var calendarLayoutWidth: CGFloat = 0
 
     init(transactions: [Transaction]) {
         self.transactions = transactions
@@ -321,6 +324,15 @@ private final class FinanceCalendarViewController: UIViewController,
         view.backgroundColor = FinLitTheme.background
         setupUI()
         refreshMonth()
+    }
+
+    override func viewDidLayoutSubviews() {
+        super.viewDidLayoutSubviews()
+        tableView.fitTableHeader(calendarHeader)
+        let width = tableView.bounds.width
+        guard width > 0, width != calendarLayoutWidth else { return }
+        calendarLayoutWidth = width
+        collectionView.collectionViewLayout.invalidateLayout()
     }
 
     private func setupUI() {
@@ -357,6 +369,8 @@ private final class FinanceCalendarViewController: UIViewController,
 
         collectionView.translatesAutoresizingMaskIntoConstraints = false
         collectionView.backgroundColor = .clear
+        collectionView.isScrollEnabled = false
+        collectionView.contentInsetAdjustmentBehavior = .never
         collectionView.dataSource = self
         collectionView.delegate = self
         collectionView.register(FinancialCalendarDayCell.self, forCellWithReuseIdentifier: "CalendarDay")
@@ -377,38 +391,34 @@ private final class FinanceCalendarViewController: UIViewController,
         tableView.backgroundColor = .clear
         tableView.register(TransactionCell.self, forCellReuseIdentifier: "CalendarTransaction")
 
-        view.addSubview(previousButton)
-        view.addSubview(monthLabel)
-        view.addSubview(nextButton)
-        view.addSubview(weekdays)
-        view.addSubview(collectionView)
-        view.addSubview(summaryLabel)
+        [previousButton, monthLabel, nextButton, weekdays, collectionView, summaryLabel].forEach(calendarHeader.addSubview)
         view.addSubview(tableView)
         NSLayoutConstraint.activate([
-            previousButton.topAnchor.constraint(equalTo: view.topAnchor, constant: 8),
-            previousButton.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 16),
+            previousButton.topAnchor.constraint(equalTo: calendarHeader.topAnchor, constant: 8),
+            previousButton.leadingAnchor.constraint(equalTo: calendarHeader.leadingAnchor, constant: 16),
             previousButton.widthAnchor.constraint(equalToConstant: 38),
             previousButton.heightAnchor.constraint(equalToConstant: 38),
             nextButton.topAnchor.constraint(equalTo: previousButton.topAnchor),
-            nextButton.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -16),
+            nextButton.trailingAnchor.constraint(equalTo: calendarHeader.trailingAnchor, constant: -16),
             nextButton.widthAnchor.constraint(equalToConstant: 38),
             nextButton.heightAnchor.constraint(equalToConstant: 38),
             monthLabel.centerYAnchor.constraint(equalTo: previousButton.centerYAnchor),
             monthLabel.leadingAnchor.constraint(equalTo: previousButton.trailingAnchor, constant: 8),
             monthLabel.trailingAnchor.constraint(equalTo: nextButton.leadingAnchor, constant: -8),
             weekdays.topAnchor.constraint(equalTo: previousButton.bottomAnchor, constant: 10),
-            weekdays.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 14),
-            weekdays.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -14),
+            weekdays.leadingAnchor.constraint(equalTo: calendarHeader.leadingAnchor, constant: 14),
+            weekdays.trailingAnchor.constraint(equalTo: calendarHeader.trailingAnchor, constant: -14),
             weekdays.heightAnchor.constraint(equalToConstant: 18),
             collectionView.topAnchor.constraint(equalTo: weekdays.bottomAnchor, constant: 4),
-            collectionView.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 14),
-            collectionView.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -14),
+            collectionView.leadingAnchor.constraint(equalTo: weekdays.leadingAnchor),
+            collectionView.trailingAnchor.constraint(equalTo: weekdays.trailingAnchor),
             collectionView.heightAnchor.constraint(equalToConstant: 244),
             summaryLabel.topAnchor.constraint(equalTo: collectionView.bottomAnchor, constant: 9),
-            summaryLabel.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 16),
-            summaryLabel.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -16),
+            summaryLabel.leadingAnchor.constraint(equalTo: calendarHeader.leadingAnchor, constant: 16),
+            summaryLabel.trailingAnchor.constraint(equalTo: calendarHeader.trailingAnchor, constant: -16),
             summaryLabel.heightAnchor.constraint(equalToConstant: 48),
-            tableView.topAnchor.constraint(equalTo: summaryLabel.bottomAnchor, constant: 3),
+            summaryLabel.bottomAnchor.constraint(equalTo: calendarHeader.bottomAnchor, constant: -3),
+            tableView.topAnchor.constraint(equalTo: view.topAnchor),
             tableView.leadingAnchor.constraint(equalTo: view.leadingAnchor),
             tableView.trailingAnchor.constraint(equalTo: view.trailingAnchor),
             tableView.bottomAnchor.constraint(equalTo: view.bottomAnchor),
@@ -489,7 +499,7 @@ private final class FinanceCalendarViewController: UIViewController,
         layout collectionViewLayout: UICollectionViewLayout,
         sizeForItemAt indexPath: IndexPath
     ) -> CGSize {
-        let width = floor((collectionView.bounds.width - 24) / 7)
+        let width = max(1, floor((collectionView.bounds.width - 24) / 7))
         return CGSize(width: width, height: 36)
     }
 

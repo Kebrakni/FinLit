@@ -17,22 +17,24 @@ final class SettingsViewController: UITableViewController {
         tableView.register(AppearanceOptionsCell.self, forCellReuseIdentifier: "Appearance")
     }
 
-    override func numberOfSections(in tableView: UITableView) -> Int { 5 }
+    override func numberOfSections(in tableView: UITableView) -> Int { 6 }
 
     override func viewWillAppear(_ animated: Bool) {
         super.viewWillAppear(animated)
         tableView.reloadData()
     }
 
-    override func tableView(_ tableView: UITableView, numberOfRowsInSection section: Int) -> Int { section == 0 || section == 2 ? 2 : 1 }
+    override func tableView(_ tableView: UITableView, numberOfRowsInSection section: Int) -> Int {
+        [0, 2, 5].contains(section) ? 2 : 1
+    }
 
     override func tableView(_ tableView: UITableView, titleForHeaderInSection section: Int) -> String? {
-        [L10n.text("Оформление"), L10n.text("Аккаунт"), L10n.text("Конфиденциальность"), L10n.text("Выписки"), L10n.text("О приложении")][section]
+        [L10n.text("Оформление"), L10n.text("Аккаунт"), L10n.text("Конфиденциальность"), L10n.text("Выписки"), "AI", L10n.text("О приложении")][section]
     }
 
     override func tableView(_ tableView: UITableView, titleForFooterInSection section: Int) -> String? {
         switch section {
-        case 0: return L10n.text("Выбор сохраняется. Режим «Как на iPhone» автоматически следует светлой или тёмной теме устройства.")
+        case 0: return L10n.text("Выбор сохраняется. Режим «Системная» автоматически следует светлой или тёмной теме устройства.")
         case 1: return L10n.text("Привязка Apple и Google пока недоступна. Выписки, цели и история чата сохраняются на этом устройстве.")
         case 2: return AIPrivacyPreferences().isAllowed ? L10n.text("Разрешение можно отозвать в любой момент. Новые данные перестанут отправляться в AI.") : L10n.text("AI выключен. Доступны локальная обработка выписок, аналитика и ручные исправления.")
         default: return nil
@@ -69,7 +71,7 @@ final class SettingsViewController: UITableViewController {
             cell.accessoryType = .disclosureIndicator
         case 1:
             content.text = UserDefaults.standard.string(forKey: "battle_my_name") ?? L10n.text("Локальный профиль")
-            content.secondaryText = L10n.text("На этом iPhone")
+            content.secondaryText = L10n.text("На этом устройстве")
             content.image = UIImage(systemName: "person.crop.circle")
             cell.accessoryType = .disclosureIndicator
         case 2:
@@ -87,6 +89,15 @@ final class SettingsViewController: UITableViewController {
             content.text = L10n.text("Поддерживаемая выписка")
             content.secondaryText = L10n.text("PDF · English · операции в тенге")
             content.image = UIImage(systemName: "doc.text")
+            cell.accessoryType = .disclosureIndicator
+        case 4:
+            content.text = L10n.text("Лимиты AI")
+            content.secondaryText = L10n.text("Общий запас запросов и личный лимит чата")
+            content.image = UIImage(systemName: "gauge.with.dots.needle.50percent")
+            cell.accessoryType = .disclosureIndicator
+        case 5 where indexPath.row == 1:
+            content.text = L10n.text("Поддержка")
+            content.image = UIImage(systemName: "questionmark.circle")
             cell.accessoryType = .disclosureIndicator
         default:
             let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "1.0"
@@ -111,14 +122,14 @@ final class SettingsViewController: UITableViewController {
             }
             sheet.addAction(UIAlertAction(title: L10n.text("Отмена"), style: .cancel))
             if let popover = sheet.popoverPresentationController {
-                popover.sourceView = tableView.cellForRow(at: indexPath)
-                popover.sourceRect = tableView.cellForRow(at: indexPath)?.bounds ?? .zero
+                popover.sourceView = tableView
+                popover.sourceRect = tableView.rectForRow(at: indexPath)
             }
             present(sheet, animated: true)
         case 1:
             present(FinLitNoticeSheet(
                 title: L10n.text("Ваш профиль"),
-                detail: L10n.text("Выписки, цели, оформление и история чата сохраняются на этом iPhone. В битвах используется ваш игровой профиль.\n\nApple и Google пока не подключены: вход и перенос данных между устройствами ещё недоступны.")
+                detail: L10n.text("Выписки, цели, оформление и история чата сохраняются на этом устройстве. В битвах используется ваш игровой профиль.\n\nApple и Google пока не подключены: вход и перенос данных между устройствами ещё недоступны.")
             ), animated: true)
         case 2:
             if indexPath.row == 0 {
@@ -133,6 +144,11 @@ final class SettingsViewController: UITableViewController {
                 title: L10n.text("Как подготовить выписку"),
                 detail: L10n.text("Сейчас поддерживается один шаблон: оригинальная английская PDF-выписка по карте в тенге с заголовком Balance statement и колонками Date, Amount, Transaction, Details.\n\n1. В банковском приложении откройте «Мой Банк» → карту в тенге → «Выписка» и выберите период.\n2. Выберите English / Английский.\n3. Сохраните PDF через «Поделиться» → «Сохранить в Файлы».\n4. В Аналитике нажмите «Добавить выписку».\n\nДругие шаблоны выписок, фото и скриншоты пока не поддерживаются.")
             ), animated: true)
+        case 4:
+            navigationController?.pushViewController(AIUsageViewController(), animated: true)
+        case 5 where indexPath.row == 1:
+            let address = L10n.language == .russian ? "https://finlit-9b600.web.app/support#ru" : "https://finlit-9b600.web.app/support"
+            if let url = URL(string: address) { UIApplication.shared.open(url) }
         default: break
         }
     }

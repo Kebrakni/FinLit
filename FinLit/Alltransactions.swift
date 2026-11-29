@@ -64,13 +64,14 @@ final class AllTransactionsViewController: UIViewController, UITableViewDataSour
     override func viewDidLoad() {
         super.viewDidLoad()
         view.backgroundColor = FinLitTheme.background
-        setupFilterBar()
+        let column = view.contentColumn(in: view.safeAreaLayoutGuide)
+        setupFilterBar(in: column)
         setupTableView()
     }
 
     // MARK: - Setup
 
-    private func setupFilterBar() {
+    private func setupFilterBar(in column: UILayoutGuide) {
         filterScrollView.translatesAutoresizingMaskIntoConstraints = false
         filterScrollView.showsHorizontalScrollIndicator = false
         filterScrollView.contentInset = UIEdgeInsets(top: 0, left: 16, bottom: 0, right: 16)
@@ -102,12 +103,12 @@ final class AllTransactionsViewController: UIViewController, UITableViewDataSour
 
         NSLayoutConstraint.activate([
             filterScrollView.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor, constant: 8),
-            filterScrollView.leadingAnchor.constraint(equalTo: view.leadingAnchor),
-            filterScrollView.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            filterScrollView.leadingAnchor.constraint(equalTo: column.leadingAnchor),
+            filterScrollView.trailingAnchor.constraint(equalTo: column.trailingAnchor),
             filterScrollView.heightAnchor.constraint(equalToConstant: 40),
 
-            filterStack.topAnchor.constraint(equalTo: filterScrollView.topAnchor),
-            filterStack.bottomAnchor.constraint(equalTo: filterScrollView.bottomAnchor),
+            filterStack.topAnchor.constraint(equalTo: filterScrollView.contentLayoutGuide.topAnchor),
+            filterStack.bottomAnchor.constraint(equalTo: filterScrollView.contentLayoutGuide.bottomAnchor),
             filterStack.leadingAnchor.constraint(equalTo: filterScrollView.contentLayoutGuide.leadingAnchor),
             filterStack.trailingAnchor.constraint(equalTo: filterScrollView.contentLayoutGuide.trailingAnchor),
             filterStack.heightAnchor.constraint(equalTo: filterScrollView.frameLayoutGuide.heightAnchor),
@@ -128,8 +129,8 @@ final class AllTransactionsViewController: UIViewController, UITableViewDataSour
         view.addSubview(tableView)
         NSLayoutConstraint.activate([
             tableView.topAnchor.constraint(equalTo: filterScrollView.bottomAnchor, constant: 8),
-            tableView.leadingAnchor.constraint(equalTo: view.leadingAnchor),
-            tableView.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            tableView.leadingAnchor.constraint(equalTo: filterScrollView.leadingAnchor),
+            tableView.trailingAnchor.constraint(equalTo: filterScrollView.trailingAnchor),
             tableView.bottomAnchor.constraint(equalTo: view.bottomAnchor),
         ])
     }

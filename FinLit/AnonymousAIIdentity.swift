@@ -83,7 +83,7 @@ actor AnonymousAIIdentity {
             switch self {
             case .configuration: return L10n.text("Не настроен профиль AI-чата.")
             case .unavailable: return L10n.text("Не удалось подключить профиль AI-чата. Проверьте интернет и попробуйте снова.")
-            case .keychain: return L10n.text("Не удалось открыть защищённый профиль AI-чата. Разблокируйте iPhone и попробуйте снова.")
+            case .keychain: return L10n.text("Не удалось открыть защищённый профиль AI-чата. Разблокируйте устройство и попробуйте снова.")
             }
         }
     }

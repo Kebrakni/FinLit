@@ -4,6 +4,8 @@ import CryptoKit
 
 nonisolated final class KaspiPDFParser {
 
+    private static let bankTypePattern = #"(?:Receipt from your account|Transfer to your account|Credit proceeds|Purchases|Transfers|Replenishment|Withdrawals|Others)"#
+
     struct ParseResult {
         let transactions: [Transaction]
         let errors: [String]
@@ -39,29 +41,37 @@ nonisolated final class KaspiPDFParser {
         guard let firstPage = doc.page(at: 0)?.string, !firstPage.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
             return ParseResult(transactions: [], errors: [L10n.text("Не удалось прочитать PDF. Нужен оригинальный файл с текстом, а не скан или фотография.")])
         }
-        if let issue = Self.sourceIssue(in: firstPage) {
+        // An English export may start with a balance certificate. It is not
+        // the transaction table and must not be used to decide its language.
+        let nextPage = doc.page(at: 1)?.string
+        let startIndex = Self.hasMatchingCover(firstPage, statement: nextPage) ? 1 : 0
+        let statementHeader = startIndex == 1 ? nextPage! : firstPage
+        if let issue = Self.sourceIssue(in: statementHeader) {
             return ParseResult(transactions: [], errors: [issue.message], issue: issue)
         }
-
-        let pages = (0..<doc.pageCount).compactMap { index -> String? in
+        let layout = doc.page(at: startIndex).flatMap { tableColumns(on: $0) }
+        let transactionPages = (startIndex..<doc.pageCount).filter { index in
+            !Self.isExplanatoryPage(doc.page(at: index)?.string ?? "")
+        }
+        let pages = transactionPages.compactMap { index -> String? in
             guard let page = doc.page(at: index), let raw = page.string, !raw.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
+            if let layout, let rows = tableRows(on: page, layout: layout) { return rows }
             let visual = visualRows(on: page)
             let rawStarts = raw.components(separatedBy: .newlines).filter(isTransactionStart).count
             let visualStarts = visual.components(separatedBy: .newlines).filter(isTransactionStart).count
             return visualStarts > 0 && visualStarts >= rawStarts ? visual : raw
         }
-        guard pages.count == doc.pageCount else {
+        guard pages.count == transactionPages.count else {
             return ParseResult(transactions: [], errors: [L10n.text("Не удалось прочитать текст всех страниц. Нужен PDF с текстом, а не скан или фотография.")])
         }
-        return parseExtractedPages(pages, summaryText: firstPage, requireSummary: true)
+        return parseExtractedPages(pages, summaryText: statementHeader, requireSummary: true)
     }
 
     /// Identify the issuer from the document header/footer, never from a
     /// payment recipient, a filename or an isolated mention of the bank.
     static func sourceIssue(in firstPage: String) -> StatementImportIssue? {
         let text = firstPage.replacingOccurrences(of: "\u{00A0}", with: " ")
-        let issuer = #"(?im)^\s*(?:(?:JSC|АО|АҚ)\s*[«“\"]?)?Kaspi\s+Bank[»”\"]?\s*[,\s]+(?:BIC|БИК)\s*:?\s*CASPKZKA\b"#
-        let hasIssuer = text.range(of: issuer, options: .regularExpression) != nil
+        let hasIssuer = Self.hasSupportedIssuer(in: text)
         let hasProduct = String(text.prefix(1800)).range(of: #"(?i)\bkaspi\s+gold\b"#, options: .regularExpression) != nil
         guard hasIssuer && hasProduct else { return .unsupportedSource }
         let table = text.range(of: #"(?i)\bDate\s+Amount\s+Transaction\s+Details\b"#, options: .regularExpression)
@@ -74,6 +84,112 @@ nonisolated final class KaspiPDFParser {
             text.range(of: "(?i)\\b" + word + "\\b", options: .regularExpression) != nil
         }
         return hasEnglishTable ? nil : .englishRequired
+    }
+
+    private static func hasSupportedIssuer(in text: String) -> Bool {
+        let issuer = #"(?im)^\s*(?:(?:JSC|АО|АҚ)\s*[«“\"]?)?Kaspi\s+Bank[»”\"]?\s*[,\s]+(?:BIC|БИК)\s*:?\s*CASPKZKA\b"#
+        return text.range(of: issuer, options: .regularExpression) != nil
+    }
+
+    /// Skip only the known certificate attached to this same account and
+    /// period. Never search arbitrary later pages for a supported bank name.
+    static func hasMatchingCover(_ cover: String, statement: String?) -> Bool {
+        guard let statement, hasSupportedIssuer(in: cover),
+              cover.localizedCaseInsensitiveContains("To Whom It May Concern"),
+              cover.range(of: #"(?i)Balance statement for the period from \d{2}\.\d{2}\.\d{2,4} to \d{2}\.\d{2}\.\d{2,4} is attached\."#, options: .regularExpression) != nil,
+              sourceIssue(in: statement) != .unsupportedSource else { return false }
+        func values(_ pattern: String, in text: String) -> [String] {
+            let regex = try! NSRegularExpression(pattern: pattern, options: .caseInsensitive)
+            let source = text as NSString
+            return regex.matches(in: text, range: NSRange(location: 0, length: source.length)).map { source.substring(with: $0.range).lowercased() }
+        }
+        let accounts = Set(values(#"\bKZ[0-9A-Z]{18}\b"#, in: cover))
+        let table = statement.range(of: #"(?i)\bDate\s+Amount\s+Transaction\s+Details\b"#, options: .regularExpression)
+        let header = table.map { String(statement[..<$0.lowerBound]) } ?? statement
+        guard accounts.count == 1, accounts == Set(values(#"\bKZ[0-9A-Z]{18}\b"#, in: header)) else { return false }
+        let period = #"balance statement for the period from \d{2}\.\d{2}\.\d{2,4} to \d{2}\.\d{2}\.\d{2,4}"#
+        return values(period, in: cover) == values(period, in: header)
+    }
+
+    static func isExplanatoryPage(_ text: String) -> Bool {
+        guard hasSupportedIssuer(in: text) else { return false }
+        let text = text.replacingOccurrences(of: #"\s+"#, with: " ", options: .regularExpression)
+        let note = #"(?is)^\s*The section [“\"]Transaction summary[”\"], in the lines [“\"]Receipts from your accounts[”\"], [“\"]Credit proceeds[”\"], [“\"]Transfers to your accounts[”\"] contains information\s+about the client[’']s transactions between accounts in Kaspi\.\s*(?:JSC|АО|АҚ)\s*[«“\"]?Kaspi\s+Bank[»”\"]?\s*,\s*BIC\s+CASPKZKA,?\s*(?:www\.kaspi\.kz)?\s*$"#
+        return text.range(of: note, options: .regularExpression) != nil
+    }
+
+    private struct TableColumns {
+        let pageWidth: CGFloat
+        let boundaries: [CGFloat]
+    }
+
+    private func tableColumns(on page: PDFPage) -> TableColumns? {
+        guard let text = page.string,
+              let header = text.range(of: #"(?i)\bDate\s+Amount\s+Transaction\s+Details\b"#, options: .regularExpression) else { return nil }
+        let range = NSRange(header, in: text)
+        let words = try! NSRegularExpression(pattern: #"(?i)\b(?:Date|Amount|Transaction|Details)\b"#)
+        let boxes = words.matches(in: text, range: range).compactMap { page.selection(for: $0.range)?.bounds(for: page) }
+        guard boxes.count == 4, zip(boxes, boxes.dropFirst()).allSatisfy({ $0.maxX < $1.minX }) else { return nil }
+        let boundaries = zip(boxes, boxes.dropFirst()).map { ($0.maxX + $1.minX) / 2 }
+        return TableColumns(pageWidth: page.bounds(for: .mediaBox).width, boundaries: boundaries)
+    }
+
+    private func tableRows(on page: PDFPage, layout: TableColumns) -> String? {
+        let bounds = page.bounds(for: .mediaBox)
+        guard abs(bounds.width - layout.pageWidth) < 1, let text = page.string else { return nil }
+        var top = bounds.maxY
+        var bottom = bounds.minY
+        if let header = text.range(of: #"(?i)\bDate\s+Amount\s+Transaction\s+Details\b"#, options: .regularExpression),
+           let selection = page.selection(for: NSRange(header, in: text)) { top = selection.bounds(for: page).minY }
+        if let footer = text.range(of: #"(?i)\b(?:JSC|АО|АҚ)\s*[«“\"]?Kaspi\s+Bank[»”\"]?\s*,\s*(?:BIC|БИК)\s+CASPKZKA"#, options: .regularExpression),
+           let selection = page.selection(for: NSRange(footer, in: text)) { bottom = selection.bounds(for: page).maxY + 2 }
+        if let notice = text.range(of: "The amount is blocked.", options: .caseInsensitive),
+           let selection = page.selection(for: NSRange(notice, in: text)) { bottom = max(bottom, selection.bounds(for: page).maxY + 2) }
+        let pageLines = page.selection(for: bounds)?.selectionsByLine() ?? []
+        let dateArea = CGRect(x: bounds.minX, y: bottom, width: layout.boundaries[0] - bounds.minX, height: max(top - bottom, 0))
+        func datedLines(_ selections: [PDFSelection]) -> [(String, CGRect)] {
+            selections.compactMap { selection -> (String, CGRect)? in
+            guard let value = selection.string?.trimmingCharacters(in: .whitespacesAndNewlines),
+                  dateArea.contains(CGPoint(x: selection.bounds(for: page).midX, y: selection.bounds(for: page).midY)),
+                  value.range(of: #"^\d{2}\.\d{2}\.\d{2,4}$"#, options: .regularExpression) != nil else { return nil }
+            return (value, selection.bounds(for: page))
+            }
+        }
+        let fullPageDates = datedLines(pageLines)
+        // Other PDF generators expose each entire row as a single line. In
+        // that case obtain clipped cell selections instead of whole-page lines.
+        let useCellSelections = fullPageDates.isEmpty
+        let dates = (useCellSelections ? datedLines(page.selection(for: dateArea)?.selectionsByLine() ?? []) : fullPageDates).sorted { $0.1.midY > $1.1.midY }
+        guard !dates.isEmpty else { return nil }
+        // Independently count account amounts in the original PDF text. A
+        // coordinate reconstruction must not quietly omit offsetting rows.
+        let header = text.range(of: #"(?i)\bDate\s+Amount\s+Transaction\s+Details\b"#, options: .regularExpression)
+        let rawBody = header.map { String(text[$0.upperBound...]) } ?? text
+        let accountAmounts = matches(of: #"[+\-−]\s*[\d ]+,\d{2}\s*₸"#, in: normalizePage(rawBody)).count
+        guard dates.count == accountAmounts else { return nil }
+        let edges = [bounds.minX] + layout.boundaries + [bounds.maxX]
+        var rows: [String] = []
+        for index in dates.indices {
+            let upper = min(top, dates[index].1.maxY + 2)
+            let lower = index + 1 < dates.count ? dates[index + 1].1.maxY + 2 : bottom
+            guard upper > lower else { return nil }
+            var cells = [dates[index].0]
+            for column in 1...3 {
+                let area = CGRect(x: edges[column], y: lower, width: edges[column + 1] - edges[column], height: upper - lower)
+                // PDFKit's logical selection can include out-of-rectangle
+                // fragments (notably footers). Keep only visual lines here.
+                let lines = useCellSelections ? (page.selection(for: area)?.selectionsByLine() ?? []) : pageLines
+                let fragments = lines.filter {
+                    let box = $0.bounds(for: page)
+                    return area.contains(CGPoint(x: box.midX, y: box.midY))
+                }.sorted { $0.bounds(for: page).midY > $1.bounds(for: page).midY }
+                let cell = fragments.compactMap(\.string).joined(separator: " ").components(separatedBy: .whitespacesAndNewlines).filter { !$0.isEmpty }.joined(separator: " ")
+                guard !cell.isEmpty else { return nil }
+                cells.append(cell)
+            }
+            rows.append(cells.joined(separator: " "))
+        }
+        return rows.joined(separator: "\n")
     }
 
     /// Some Kaspi PDFs expose an entire date/amount/type column as one string.
@@ -197,7 +313,7 @@ nonisolated final class KaspiPDFParser {
         let foreignAmount = #"(?:\s*(\(\s*[+\-−]?\s*\d[\d\s.,]*\s*(?:[A-Z]{3}|CN¥|US\$|[¥$€£₽元])\s*\)))?"#
         let pattern = #"^(\d{2}\.\d{2}\.\d{2,4})\s*([+\-−]\s*[\d ]+,\d{2}\s*₸)"#
             + foreignAmount
-            + #"\s+(Purchases|Transfers|Replenishment|Withdrawals|Others)\s+(.+)$"#
+            + #"\s+("# + Self.bankTypePattern + #")\s+(.+)$"#
         guard let regex = try? NSRegularExpression(pattern: pattern, options: [.caseInsensitive]) else { return nil }
 
         let ns = line as NSString
@@ -261,7 +377,7 @@ nonisolated final class KaspiPDFParser {
             } else if isCurrencyContinuationLine(line) {
                 guard previousWasAmount, !amounts.isEmpty, notes[amounts.count - 1] == nil else { return [] }
                 notes[amounts.count - 1] = line
-            } else if line.range(of: #"(?i)^(?:Purchases|Transfers|Replenishment|Withdrawals|Others)$"#, options: .regularExpression) != nil {
+            } else if line.range(of: "(?i)^" + Self.bankTypePattern + "$", options: .regularExpression) != nil {
                 types.append(line)
             } else {
                 details.append(line)
@@ -405,24 +521,28 @@ nonisolated final class KaspiPDFParser {
         let tail = String(text[start.upperBound...])
         let table = tail.range(of: #"(?i)\bDate\s+Amount\s+Transaction\s+Details\b"#, options: .regularExpression)
         let header = table.map { String(tail[..<$0.lowerBound]) } ?? tail
-        let expectedTypes = ["replenishment", "transfers", "purchases", "withdrawals", "others"]
+        let requiredTypes = ["replenishment", "transfers", "purchases", "withdrawals", "others"]
+        let optionalTypes = ["receipt from your account", "transfer to your account", "credit proceeds"]
+        let expectedTypes = requiredTypes + optionalTypes
         var totals: [String: Decimal] = [:]
-        let pattern = #"(?im)^(Replenishment|Transfers|Purchases|Withdrawals|Others)\s*([+\-−]?\s*[\d ]+,\d{2}\s*₸)"#
+        let pattern = #"(?im)^(Receipts from your accounts|Transfers to your accounts|Credit proceeds|Replenishment|Transfers|Purchases|Withdrawals|Others)\s*([+\-−]?\s*[\d ]+,\d{2}\s*₸)"#
         let regex = try! NSRegularExpression(pattern: pattern)
         let source = header as NSString
         for match in regex.matches(in: header, range: NSRange(location: 0, length: source.length)) {
-            let type = source.substring(with: match.range(at: 1)).lowercased()
+            let label = source.substring(with: match.range(at: 1)).lowercased()
+            let type = label == "receipts from your accounts" ? "receipt from your account" : label == "transfers to your accounts" ? "transfer to your account" : label
             guard totals[type] == nil, let value = summaryAmount(source.substring(with: match.range(at: 2))) else {
                 return L10n.text("Не удалось прочитать контрольные итоги выписки. Импорт остановлен: сохраните оригинальный PDF заново.")
             }
             totals[type] = value
         }
-        guard expectedTypes.allSatisfy({ totals[$0] != nil }) else {
+        guard requiredTypes.allSatisfy({ totals[$0] != nil }) else {
             return L10n.text("Не удалось прочитать контрольные итоги выписки. Импорт остановлен: сохраните оригинальный PDF заново.")
         }
+        for type in optionalTypes where totals[type] == nil { totals[type] = .zero }
         var actual = Dictionary(uniqueKeysWithValues: expectedTypes.map { ($0, Decimal.zero) })
         for transaction in transactions {
-            let type = transaction.details.components(separatedBy: .whitespaces).first?.lowercased() ?? ""
+            let type = expectedTypes.first { transaction.details.lowercased().hasPrefix($0 + " ") } ?? ""
             guard let current = actual[type], let amount = Decimal(string: String(format: "%.2f", locale: Locale(identifier: "en_US_POSIX"), transaction.amount)) else {
                 return L10n.text("Итоги выписки не совпали с прочитанными операциями. Импорт остановлен: проверьте файл выписки.")
             }

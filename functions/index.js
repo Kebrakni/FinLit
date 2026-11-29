@@ -4,6 +4,9 @@ const { defineSecret } = require("firebase-functions/params");
 const { categorizationGuidance, categoryEvidence, finalCategory } = require("./category-policy");
 const { requestCategoryAudit } = require("./category-audit");
 const { getService: chatQuota } = require("./chat-quota");
+const { getCapacity } = require("./ai-capacity");
+
+const aiFetch = (...args) => getCapacity().fetch(...args);
 
 const openRouterApiKey = defineSecret("OPENROUTER_API_KEY");
 const model = "nvidia/nemotron-3-ultra-550b-a55b:free";
@@ -156,6 +159,13 @@ exports.openrouterProxy = onRequest(
       return;
     }
 
+    if (request.method === "GET" && request.path === "/api/ai-status") {
+      response.set("Cache-Control", "no-store");
+      try { send(200, await getCapacity().status()); }
+      catch { send(503, { error: "AI status unavailable" }); }
+      return;
+    }
+
     if (request.method === "POST" && ["/api/chat", "/api/categorize", "/api/category-audit", "/api/missions"].includes(request.path)
         && request.headers?.["x-tengely-ai-consent"] !== "2026-11-17-v1") {
       send(403, { code: "AI_CONSENT_REQUIRED", error: "Для AI-обработки нужно явное согласие на передачу данных Firebase, OpenRouter и NVIDIA. Обновите приложение и выберите режим в настройках конфиденциальности." });
@@ -163,7 +173,7 @@ exports.openrouterProxy = onRequest(
     }
 
     if (request.method === "GET" && request.path === "/api/chat-usage") {
-      try { const quota = chatQuota(); send(200, await quota.usage(await quota.user(request))); }
+      try { const quota = chatQuota(aiFetch); send(200, await quota.usage(await quota.user(request))); }
       catch (error) { send(errorStatus(error), { error: error.publicMessage || "Не удалось получить лимит чата" }); }
       return;
     }
@@ -171,7 +181,7 @@ exports.openrouterProxy = onRequest(
     if (request.method === "POST" && request.path === "/api/category-audit") {
       try {
         const transactions = validateTransactions(request.body?.transactions);
-        const assessments = await requestCategoryAudit({ fetch, apiKey: openRouterApiKey.value(), model,
+        const assessments = await requestCategoryAudit({ fetch: aiFetch, apiKey: openRouterApiKey.value(), model,
           url: openRouterUrl, transactions, codes: categoryCodes, descriptions: categoryDescriptions, language });
         send(200, { assessments: assessments.map((item) => ({ ...item, reason: sanitizeReply(item.reason, language) })) });
       } catch (error) {
@@ -194,7 +204,7 @@ exports.openrouterProxy = onRequest(
           send(400, { error: "Напишите вопрос об операции" });
           return;
         }
-        const quota = chatQuota();
+        const quota = chatQuota(aiFetch);
         const uid = await quota.user(request);
         send(200, await reviewTransactions(
           message,
@@ -209,7 +219,7 @@ exports.openrouterProxy = onRequest(
         console.error(error);
         send(status, {
           error: error.publicMessage || timeoutMessage(error) || "AI review failed",
-          code: error.code === "DAILY_CHAT_LIMIT" ? error.code : undefined,
+          code: error.code === "DAILY_CHAT_LIMIT" ? error.code : status === 429 ? "SHARED_AI_BUSY" : undefined,
         });
       }
       return;
@@ -348,7 +358,7 @@ async function generateWeeklyMissions(transactions, goal, language = "ru") {
     JSON.stringify(transactions),
   ].join("\n");
 
-  const upstreamResponse = await fetch(openRouterUrl, {
+  const upstreamResponse = await aiFetch(openRouterUrl, {
     method: "POST",
     signal: AbortSignal.timeout(80_000),
     headers: {
@@ -564,6 +574,7 @@ async function categorizeTransactions(transactions) {
   return transactions.map((transaction) => ({
     id: transaction.id,
     category: finalCategory(transaction, decisions.get(transaction.id)),
+    aiReviewed: decisions.has(transaction.id),
   }));
 }
 
@@ -590,7 +601,7 @@ async function requestOpenRouterCategories(transactions) {
     JSON.stringify(transactions),
   ].join("\n");
 
-  const upstreamResponse = await fetch(openRouterUrl, {
+  const upstreamResponse = await aiFetch(openRouterUrl, {
     method: "POST",
     signal: AbortSignal.timeout(80_000),
     headers: {

@@ -5,7 +5,7 @@ nonisolated enum AppearanceChoice: String, CaseIterable, Sendable {
 
     var title: String {
         switch self {
-        case .system: return L10n.text("Как на iPhone")
+        case .system: return L10n.text("Системная")
         case .light: return L10n.text("Светлая")
         case .dark: return L10n.text("Тёмная")
         }

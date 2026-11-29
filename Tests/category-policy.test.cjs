@@ -35,6 +35,7 @@ test("The actual API route validates the model decision before returning categor
       if (name === "./localization") return require("../functions/localization");
       if (name === "./category-policy") return require("../functions/category-policy");
       if (name === "./category-audit") return require("../functions/category-audit");
+      if (name === "./ai-capacity") return { getCapacity: () => ({ fetch: context.fetch }) };
       if (name === "./chat-quota") return { getService: () => ({ user: async () => "test-user", fetchFor: () => context.fetch }) };
       throw new Error(`Unexpected dependency: ${name}`);
     },

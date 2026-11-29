@@ -270,6 +270,11 @@ final class BattleViewController: UIViewController, UITableViewDataSource, UITab
         pushMyAmountIfNeeded()
     }
 
+    override func viewDidLayoutSubviews() {
+        super.viewDidLayoutSubviews()
+        tableView.fitTableHeader(headerContainer)
+    }
+
     deinit {
         firestoreListener?.remove()
         NotificationCenter.default.removeObserver(self)
@@ -333,8 +338,6 @@ final class BattleViewController: UIViewController, UITableViewDataSource, UITab
     // MARK: - UI Setup
 
     private func setupUI() {
-        headerContainer.translatesAutoresizingMaskIntoConstraints = false
-
         trophyLabel.translatesAutoresizingMaskIntoConstraints = false
         let trophyImage = UIImage(systemName: "trophy.fill")
         let trophyAttachment = NSTextAttachment()
@@ -347,6 +350,7 @@ final class BattleViewController: UIViewController, UITableViewDataSource, UITab
         subtitleLabel.text = L10n.text("Кто ближе к своей цели?")
         subtitleLabel.font = .systemFont(ofSize: 18, weight: .semibold)
         subtitleLabel.textAlignment = .center
+        subtitleLabel.numberOfLines = 0
 
         // Карточка "Мой счёт"
         myStatsCard.translatesAutoresizingMaskIntoConstraints = false
@@ -385,6 +389,13 @@ final class BattleViewController: UIViewController, UITableViewDataSource, UITab
         headerContainer.addSubview(subtitleLabel)
         headerContainer.addSubview(myStatsCard)
         headerContainer.addSubview(actionButton)
+        let rankingLabel = UILabel()
+        rankingLabel.translatesAutoresizingMaskIntoConstraints = false
+        rankingLabel.text = L10n.text("  Рейтинг по проценту личной цели").trimmingCharacters(in: .whitespaces)
+        rankingLabel.font = .systemFont(ofSize: 13, weight: .semibold)
+        rankingLabel.textColor = .secondaryLabel
+        rankingLabel.numberOfLines = 0
+        headerContainer.addSubview(rankingLabel)
 
         NSLayoutConstraint.activate([
             trophyLabel.topAnchor.constraint(equalTo: headerContainer.topAnchor, constant: 12),
@@ -414,7 +425,10 @@ final class BattleViewController: UIViewController, UITableViewDataSource, UITab
             actionButton.topAnchor.constraint(equalTo: myStatsCard.bottomAnchor, constant: 12),
             actionButton.leadingAnchor.constraint(equalTo: headerContainer.leadingAnchor, constant: 16),
             actionButton.trailingAnchor.constraint(equalTo: headerContainer.trailingAnchor, constant: -16),
-            actionButton.bottomAnchor.constraint(equalTo: headerContainer.bottomAnchor, constant: -12),
+            rankingLabel.topAnchor.constraint(equalTo: actionButton.bottomAnchor, constant: 16),
+            rankingLabel.leadingAnchor.constraint(equalTo: actionButton.leadingAnchor),
+            rankingLabel.trailingAnchor.constraint(equalTo: actionButton.trailingAnchor),
+            rankingLabel.bottomAnchor.constraint(equalTo: headerContainer.bottomAnchor, constant: -8),
         ])
 
         // TableView
@@ -423,22 +437,13 @@ final class BattleViewController: UIViewController, UITableViewDataSource, UITab
         tableView.register(BattleCell.self, forCellReuseIdentifier: "BattleCell")
         tableView.separatorStyle = .none; tableView.backgroundColor = .clear
 
-        let hdr = UILabel()
-        hdr.text = L10n.text("  Рейтинг по проценту личной цели")
-        hdr.font = .systemFont(ofSize: 13, weight: .semibold); hdr.textColor = .secondaryLabel
-        hdr.frame = CGRect(x: 0, y: 0, width: 200, height: 32)
-        tableView.tableHeaderView = hdr
-
-        view.addSubview(headerContainer); view.addSubview(tableView)
+        view.addSubview(tableView)
+        let column = view.contentColumn(in: view.safeAreaLayoutGuide)
 
         NSLayoutConstraint.activate([
-            headerContainer.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor),
-            headerContainer.leadingAnchor.constraint(equalTo: view.leadingAnchor),
-            headerContainer.trailingAnchor.constraint(equalTo: view.trailingAnchor),
-
-            tableView.topAnchor.constraint(equalTo: headerContainer.bottomAnchor),
-            tableView.leadingAnchor.constraint(equalTo: view.leadingAnchor),
-            tableView.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            tableView.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor),
+            tableView.leadingAnchor.constraint(equalTo: column.leadingAnchor),
+            tableView.trailingAnchor.constraint(equalTo: column.trailingAnchor),
             tableView.bottomAnchor.constraint(equalTo: view.bottomAnchor),
         ])
     }
@@ -696,6 +701,7 @@ final class BattleViewController: UIViewController, UITableViewDataSource, UITab
         myNetHint.text = L10n.text("{0} из {1} ₸ • выписка + добавлено вручную", String(describing: savedStr), String(describing: targetStr))
 
         myStatsCard.backgroundColor = FinLitTheme.surface
+        view.setNeedsLayout()
     }
 
     private func updateMyCardFromRoom(_ room: FirebaseBattleRoom) {
@@ -718,6 +724,7 @@ final class BattleViewController: UIViewController, UITableViewDataSource, UITab
             title = L10n.text("Пригласить друга")
         }
         actionButton.configuration?.title = title
+        view.setNeedsLayout()
     }
 
     @objc private func didTapActionButton() {

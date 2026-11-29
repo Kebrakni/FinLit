@@ -21,6 +21,7 @@
 		8AB529732F79404C00E6523A /* Exceptions for "FinLit" folder in "FinLit" target */ = {
 			isa = PBXFileSystemSynchronizedBuildFileExceptionSet;
 			membershipExceptions = (
+				gold_statement.pdf,
 				Info.plist,
 			);
 			target = 8AB529602F79404B00E6523A /* FinLit */;

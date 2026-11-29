@@ -79,6 +79,7 @@ final class HomeViewController: UIViewController {
     private let goalIconView  = UIView()
     private let goalIcon      = UIImageView(image: UIImage(systemName: "target"))
     private let titleLabel    = UILabel()
+    private let lifetimeLabel = UILabel()
     private let amountsLabel  = UILabel()
     private let savingsBreakdownLabel = UILabel()
     private let progressView  = UIProgressView(progressViewStyle: .default)
@@ -142,12 +143,20 @@ final class HomeViewController: UIViewController {
     // MARK: - Navigation
 
     private func setupNav() {
-        navigationItem.rightBarButtonItem = UIBarButtonItem(
+        let edit = UIBarButtonItem(
             image: UIImage(systemName: "pencil"),
             style: .plain,
             target: self,
             action: #selector(didTapEdit)
         )
+        let delete = UIBarButtonItem(
+            image: UIImage(systemName: "trash"),
+            style: .plain,
+            target: self,
+            action: #selector(didTapDelete)
+        )
+        delete.accessibilityLabel = L10n.text("Удалить цель")
+        navigationItem.rightBarButtonItems = [delete, edit]
     }
 
     // MARK: - Setup UI
@@ -163,6 +172,7 @@ final class HomeViewController: UIViewController {
         contentStack.spacing = 16
         scrollView.addSubview(contentStack)
 
+        let column = view.contentColumn(in: view.safeAreaLayoutGuide, padding: 16, maxWidth: 688)
         NSLayoutConstraint.activate([
             scrollView.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor),
             scrollView.leadingAnchor.constraint(equalTo: view.leadingAnchor),
@@ -171,8 +181,9 @@ final class HomeViewController: UIViewController {
 
             contentStack.topAnchor.constraint(equalTo: scrollView.contentLayoutGuide.topAnchor, constant: 12),
             contentStack.bottomAnchor.constraint(equalTo: scrollView.contentLayoutGuide.bottomAnchor, constant: -32),
-            contentStack.leadingAnchor.constraint(equalTo: scrollView.frameLayoutGuide.leadingAnchor, constant: 16),
-            contentStack.trailingAnchor.constraint(equalTo: scrollView.frameLayoutGuide.trailingAnchor, constant: -16),
+            contentStack.leadingAnchor.constraint(equalTo: column.leadingAnchor),
+            contentStack.trailingAnchor.constraint(equalTo: column.trailingAnchor),
+            scrollView.contentLayoutGuide.widthAnchor.constraint(equalTo: scrollView.frameLayoutGuide.widthAnchor),
         ])
 
         setupGoalCard()
@@ -181,6 +192,12 @@ final class HomeViewController: UIViewController {
     }
 
     private func setupGoalCard() {
+        lifetimeLabel.font = FinLitTheme.font(16, weight: .semibold)
+        lifetimeLabel.adjustsFontForContentSizeCategory = true
+        lifetimeLabel.textColor = .secondaryLabel
+        lifetimeLabel.numberOfLines = 0
+        contentStack.addArrangedSubview(lifetimeLabel)
+
         cardView.translatesAutoresizingMaskIntoConstraints = false
         cardView.layer.cornerRadius = 28
         cardView.layer.cornerCurve = .continuous
@@ -357,18 +374,30 @@ final class HomeViewController: UIViewController {
     // MARK: - Render
 
     private func render() {
-        titleLabel.text = goal.title
-        let statementSavings = max(AppStorage.shared.loadPDFNetSavings(), 0)
+        let storage = AppStorage.shared
+        lifetimeLabel.text = L10n.text("Всего накоплено · {0}", formatMoney(storage.loadLifetimeSavings()))
+        let active = storage.loadActiveGoal()
+        navigationItem.rightBarButtonItems?.forEach { $0.isEnabled = active != nil }
+        titleLabel.text = active?.title ?? L10n.text("Новая финансовая цель")
+        journeyView.isHidden = active == nil
+        let statementSavings = storage.loadGoalStatementSavings()
         let manualSavings = max(goal.savedAmount, 0)
         let combinedSavings = statementSavings + manualSavings
         var displayedGoal = goal
         displayedGoal.savedAmount = combinedSavings
-        amountsLabel.text = formatMoney(combinedSavings)
         savingsBreakdownLabel.text = L10n.text("из {0}\nВыписка · {1}    Вручную · {2}", String(describing: formatMoney(goal.targetAmount)), String(describing: formatMoney(statementSavings)), String(describing: formatMoney(manualSavings)))
 
         let pct = Int(displayedGoal.progress * 100)
+        let achieved = active != nil && combinedSavings >= goal.targetAmount
+        addButton.configuration?.title = active == nil ? L10n.text("Добавить цель") :
+            achieved ? L10n.text("Завершить цель") : L10n.text("Добавить накопление")
+        addButton.configuration?.image = UIImage(systemName: achieved ? "checkmark" : "plus")
+        amountsLabel.text = active == nil ? "" : formatMoney(combinedSavings)
+        if active == nil {
+            savingsBreakdownLabel.text = L10n.text("Выберите новую цель и начните копить с нуля.")
+        }
         progressView.setProgress(Float(displayedGoal.progress), animated: true)
-        progressLabel.text = combinedSavings >= goal.targetAmount
+        progressLabel.text = active == nil ? "" : achieved
             ? L10n.text("Цель достигнута!")
             : L10n.text("{0}% выполнено · ещё {1}", String(describing: pct), String(describing: formatMoney(goal.targetAmount - combinedSavings)))
         journeyView.configure(savedAmount: combinedSavings, targetAmount: goal.targetAmount)
@@ -630,7 +659,41 @@ final class HomeViewController: UIViewController {
 
     // MARK: - Actions
 
+    @objc private func didTapDelete() {
+        let storage = AppStorage.shared
+        guard let active = storage.loadActiveGoal() else { return }
+        let alert = UIAlertController(
+            title: L10n.text("Удалить цель «{0}»?", active.title),
+            message: L10n.text("Накопления по этой цели останутся в общей сумме. Следующая цель начнётся с нуля."),
+            preferredStyle: .alert
+        )
+        alert.addAction(UIAlertAction(title: L10n.text("Отмена"), style: .cancel))
+        alert.addAction(UIAlertAction(title: L10n.text("Удалить цель"), style: .destructive) { [weak self] _ in
+            guard let self, storage.deleteGoal() else { return }
+            self.goal = storage.loadGoal()
+            self.render()
+            self.refreshGamification()
+        })
+        present(alert, animated: true)
+    }
+
     @objc private func didTapAdd() {
+        let storage = AppStorage.shared
+        guard let active = storage.loadActiveGoal() else { didTapEdit(); return }
+        if storage.loadCombinedSavings() >= active.targetAmount {
+            let notice = FinLitNoticeSheet(
+                title: L10n.text("Завершить достигнутую цель?"),
+                detail: L10n.text("Цель исчезнет с главного экрана. Её накопления останутся в общей сумме."),
+                symbol: "checkmark.seal.fill", action: L10n.text("Завершить цель")
+            ) { [weak self] in
+                guard let self, storage.completeGoal() else { return }
+                self.goal = storage.loadGoal()
+                self.render()
+                self.refreshGamification()
+            }
+            present(notice, animated: true)
+            return
+        }
         let sheet = SavingsContributionSheet(
             goal: goal,
             saved: AppStorage.shared.loadCombinedSavings()
@@ -647,10 +710,13 @@ final class HomeViewController: UIViewController {
     }
 
     @objc private func didTapEdit() {
-        let sheet = GoalEditorSheet(goal: goal) { [weak self] updated in
+        let storage = AppStorage.shared
+        let isNew = storage.loadActiveGoal() == nil
+        let sheet = GoalEditorSheet(goal: storage.loadGoal(), isNew: isNew) { [weak self] updated in
             guard let self else { return }
-            self.goal = updated
-            AppStorage.shared.saveGoal(self.goal)
+            if isNew { storage.createGoal(updated) }
+            else { storage.saveGoal(updated) }
+            self.goal = storage.loadGoal()
             self.render()
             self.refreshGamification()
         }
@@ -1197,9 +1263,10 @@ final class HomeAchievementDetailViewController: UIViewController {
         let descriptionLabel = UILabel()
         let rewardLabel = UILabel()
         let dateLabel = UILabel()
+        let scrollView = UIScrollView()
 
         [closeButton, iconBackground, iconView, titleLabel, stateLabel, descriptionCard,
-         descriptionTitle, descriptionLabel, rewardLabel, dateLabel].forEach {
+         descriptionTitle, descriptionLabel, rewardLabel, dateLabel, scrollView].forEach {
             $0.translatesAutoresizingMaskIntoConstraints = false
         }
 
@@ -1260,36 +1327,40 @@ final class HomeAchievementDetailViewController: UIViewController {
         dateLabel.numberOfLines = 0
 
         view.addSubview(closeButton)
-        view.addSubview(iconBackground)
+        view.addSubview(scrollView)
+        [iconBackground, titleLabel, stateLabel, descriptionCard, dateLabel].forEach(scrollView.addSubview)
         iconBackground.addSubview(iconView)
-        view.addSubview(titleLabel)
-        view.addSubview(stateLabel)
-        view.addSubview(descriptionCard)
         descriptionCard.addSubview(descriptionTitle)
         descriptionCard.addSubview(descriptionLabel)
         descriptionCard.addSubview(rewardLabel)
-        view.addSubview(dateLabel)
 
+        let area = view.safeAreaLayoutGuide
+        let column = view.contentColumn(in: area, padding: 20, maxWidth: 480)
         NSLayoutConstraint.activate([
-            closeButton.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor, constant: 4),
-            closeButton.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -18),
+            closeButton.topAnchor.constraint(equalTo: area.topAnchor, constant: 4),
+            closeButton.trailingAnchor.constraint(equalTo: area.trailingAnchor, constant: -18),
             closeButton.widthAnchor.constraint(equalToConstant: 40),
             closeButton.heightAnchor.constraint(equalToConstant: 40),
-            iconBackground.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor, constant: 18),
-            iconBackground.centerXAnchor.constraint(equalTo: view.centerXAnchor),
+            scrollView.topAnchor.constraint(equalTo: closeButton.bottomAnchor),
+            scrollView.leadingAnchor.constraint(equalTo: area.leadingAnchor),
+            scrollView.trailingAnchor.constraint(equalTo: area.trailingAnchor),
+            scrollView.bottomAnchor.constraint(equalTo: area.bottomAnchor),
+            scrollView.contentLayoutGuide.widthAnchor.constraint(equalTo: scrollView.frameLayoutGuide.widthAnchor),
+            iconBackground.topAnchor.constraint(equalTo: scrollView.contentLayoutGuide.topAnchor, constant: 4),
+            iconBackground.centerXAnchor.constraint(equalTo: column.centerXAnchor),
             iconBackground.widthAnchor.constraint(equalToConstant: 72),
             iconBackground.heightAnchor.constraint(equalToConstant: 72),
             iconView.centerXAnchor.constraint(equalTo: iconBackground.centerXAnchor),
             iconView.centerYAnchor.constraint(equalTo: iconBackground.centerYAnchor),
             titleLabel.topAnchor.constraint(equalTo: iconBackground.bottomAnchor, constant: 14),
-            titleLabel.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 28),
-            titleLabel.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -28),
+            titleLabel.leadingAnchor.constraint(equalTo: column.leadingAnchor, constant: 8),
+            titleLabel.trailingAnchor.constraint(equalTo: column.trailingAnchor, constant: -8),
             stateLabel.topAnchor.constraint(equalTo: titleLabel.bottomAnchor, constant: 9),
-            stateLabel.centerXAnchor.constraint(equalTo: view.centerXAnchor),
+            stateLabel.centerXAnchor.constraint(equalTo: column.centerXAnchor),
             stateLabel.heightAnchor.constraint(equalToConstant: 25),
             descriptionCard.topAnchor.constraint(equalTo: stateLabel.bottomAnchor, constant: 20),
-            descriptionCard.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 20),
-            descriptionCard.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -20),
+            descriptionCard.leadingAnchor.constraint(equalTo: column.leadingAnchor),
+            descriptionCard.trailingAnchor.constraint(equalTo: column.trailingAnchor),
             descriptionTitle.topAnchor.constraint(equalTo: descriptionCard.topAnchor, constant: 17),
             descriptionTitle.leadingAnchor.constraint(equalTo: descriptionCard.leadingAnchor, constant: 18),
             descriptionTitle.trailingAnchor.constraint(equalTo: descriptionCard.trailingAnchor, constant: -18),
@@ -1301,8 +1372,9 @@ final class HomeAchievementDetailViewController: UIViewController {
             rewardLabel.trailingAnchor.constraint(equalTo: descriptionTitle.trailingAnchor),
             rewardLabel.bottomAnchor.constraint(equalTo: descriptionCard.bottomAnchor, constant: -17),
             dateLabel.topAnchor.constraint(equalTo: descriptionCard.bottomAnchor, constant: 16),
-            dateLabel.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 24),
-            dateLabel.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -24),
+            dateLabel.leadingAnchor.constraint(equalTo: column.leadingAnchor, constant: 4),
+            dateLabel.trailingAnchor.constraint(equalTo: column.trailingAnchor, constant: -4),
+            dateLabel.bottomAnchor.constraint(equalTo: scrollView.contentLayoutGuide.bottomAnchor, constant: -24),
         ])
     }
 

@@ -31,6 +31,7 @@ final class AIChatViewController: UIViewController, UITableViewDataSource, UITab
     private let sendButton = UIButton(type: .system)
     private let placeholder = UILabel()
     private var inputHeight: NSLayoutConstraint!
+    private var composerWidth: CGFloat = 0
     private var activeMenuID: UUID? {
         didSet {
             guard isViewLoaded, oldValue != activeMenuID else { return }
@@ -79,6 +80,13 @@ final class AIChatViewController: UIViewController, UITableViewDataSource, UITab
         super.viewDidAppear(animated)
         refreshChatQuota()
         if !didScrollInitially { didScrollInitially = true; scrollToBottom(animated: false) }
+    }
+
+    override func viewDidLayoutSubviews() {
+        super.viewDidLayoutSubviews()
+        guard input.bounds.width > 0, composerWidth != input.bounds.width else { return }
+        composerWidth = input.bounds.width
+        updateComposer()
     }
 
     private func refreshChatQuota() {
@@ -183,13 +191,14 @@ final class AIChatViewController: UIViewController, UITableViewDataSource, UITab
         tableView.contentInset = .init(top: 14, left: 0, bottom: 12, right: 0)
         tableView.register(ChatTimelineCell.self, forCellReuseIdentifier: "ChatRow")
         view.addSubview(tableView)
+        let column = view.contentColumn(in: view.safeAreaLayoutGuide)
         NSLayoutConstraint.activate([
-            dock.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 14),
-            dock.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -14),
+            dock.leadingAnchor.constraint(equalTo: column.leadingAnchor, constant: 14),
+            dock.trailingAnchor.constraint(equalTo: column.trailingAnchor, constant: -14),
             dock.bottomAnchor.constraint(equalTo: view.keyboardLayoutGuide.topAnchor, constant: -8),
             tableView.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor),
-            tableView.leadingAnchor.constraint(equalTo: view.leadingAnchor),
-            tableView.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            tableView.leadingAnchor.constraint(equalTo: column.leadingAnchor),
+            tableView.trailingAnchor.constraint(equalTo: column.trailingAnchor),
             tableView.bottomAnchor.constraint(equalTo: dock.topAnchor, constant: -4)
         ])
         updateComposer()
@@ -199,7 +208,8 @@ final class AIChatViewController: UIViewController, UITableViewDataSource, UITab
 
     private func updateComposer() {
         placeholder.isHidden = !input.text.isEmpty
-        let height = input.sizeThatFits(CGSize(width: max(input.bounds.width, 200), height: .greatestFiniteMagnitude)).height
+        let width = input.bounds.width > 0 ? input.bounds.width : 200
+        let height = input.sizeThatFits(CGSize(width: width, height: .greatestFiniteMagnitude)).height
         inputHeight.constant = min(max(height, 42), 112)
         input.isScrollEnabled = height > 112
         let sending = requestID != nil

@@ -1,5 +1,39 @@
 import UIKit
 
+extension UIView {
+    /// Keeps content centered and lets it shrink with the current window.
+    func contentColumn(in area: UILayoutGuide, padding: CGFloat = 0, maxWidth: CGFloat = 720) -> UILayoutGuide {
+        let column = UILayoutGuide()
+        addLayoutGuide(column)
+        let fill = column.widthAnchor.constraint(equalTo: area.widthAnchor, constant: -2 * padding)
+        fill.priority = UILayoutPriority(999)
+        NSLayoutConstraint.activate([
+            column.centerXAnchor.constraint(equalTo: area.centerXAnchor),
+            column.widthAnchor.constraint(lessThanOrEqualTo: area.widthAnchor, constant: -2 * padding),
+            column.widthAnchor.constraint(lessThanOrEqualToConstant: maxWidth),
+            column.topAnchor.constraint(equalTo: area.topAnchor),
+            column.bottomAnchor.constraint(equalTo: area.bottomAnchor),
+            fill
+        ])
+        return column
+    }
+}
+
+extension UITableView {
+    func fitTableHeader(_ header: UIView) {
+        guard bounds.width > 0 else { return }
+        let width = bounds.width
+        let height = ceil(header.systemLayoutSizeFitting(
+            CGSize(width: width, height: 0),
+            withHorizontalFittingPriority: .required,
+            verticalFittingPriority: .fittingSizeLevel
+        ).height)
+        guard tableHeaderView !== header || header.frame.width != width || header.frame.height != height else { return }
+        header.frame.size = CGSize(width: width, height: height)
+        tableHeaderView = header
+    }
+}
+
 // Shared form surfaces keep the goal, savings and battle flows consistent.
 enum FinLitDisplay {
     static func money(_ value: Double) -> String {
@@ -122,6 +156,7 @@ class FinLitFormSheet: UIViewController {
         scrollView.addSubview(contentStack)
         view.addSubview(dock)
         dock.addSubview(dockStack)
+        let column = view.contentColumn(in: view.safeAreaLayoutGuide, padding: 24, maxWidth: 520)
         NSLayoutConstraint.activate([
             close.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor, constant: 12),
             close.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -20),
@@ -132,15 +167,16 @@ class FinLitFormSheet: UIViewController {
             scrollView.trailingAnchor.constraint(equalTo: view.trailingAnchor),
             scrollView.bottomAnchor.constraint(equalTo: dock.topAnchor),
             contentStack.topAnchor.constraint(equalTo: scrollView.contentLayoutGuide.topAnchor, constant: 8),
-            contentStack.leadingAnchor.constraint(equalTo: scrollView.frameLayoutGuide.leadingAnchor, constant: 24),
-            contentStack.trailingAnchor.constraint(equalTo: scrollView.frameLayoutGuide.trailingAnchor, constant: -24),
+            contentStack.leadingAnchor.constraint(equalTo: column.leadingAnchor),
+            contentStack.trailingAnchor.constraint(equalTo: column.trailingAnchor),
             contentStack.bottomAnchor.constraint(equalTo: scrollView.contentLayoutGuide.bottomAnchor, constant: -24),
+            scrollView.contentLayoutGuide.widthAnchor.constraint(equalTo: scrollView.frameLayoutGuide.widthAnchor),
             dock.leadingAnchor.constraint(equalTo: view.leadingAnchor),
             dock.trailingAnchor.constraint(equalTo: view.trailingAnchor),
             dock.bottomAnchor.constraint(equalTo: view.keyboardLayoutGuide.topAnchor),
             dockStack.topAnchor.constraint(equalTo: dock.topAnchor, constant: 12),
-            dockStack.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 24),
-            dockStack.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -24),
+            dockStack.leadingAnchor.constraint(equalTo: column.leadingAnchor),
+            dockStack.trailingAnchor.constraint(equalTo: column.trailingAnchor),
             dockStack.bottomAnchor.constraint(equalTo: dock.bottomAnchor, constant: -12),
             submitButton.heightAnchor.constraint(greaterThanOrEqualToConstant: 54)
         ])
@@ -283,11 +319,15 @@ final class GoalEditorSheet: FinLitFormSheet {
     private let deadlineSwitch = UISwitch()
     private let datePicker = UIDatePicker()
 
-    init(goal: Goal, onSave: @escaping (Goal) -> Void) {
+    private let isNew: Bool
+
+    init(goal: Goal, isNew: Bool = false, onSave: @escaping (Goal) -> Void) {
         self.goal = goal
+        self.isNew = isNew
         self.onSave = onSave
         nameField = FinLitFormField(title: L10n.text("На что копим"), placeholder: L10n.text("Например, путешествие"), value: goal.title)
-        amountField = FinLitFormField(title: L10n.text("Стоимость цели · ₸"), placeholder: "350 000", value: String(format: "%.2f", goal.targetAmount).replacingOccurrences(of: ".00", with: ""), amount: true)
+        let initialAmount = isNew ? "" : String(format: "%.2f", goal.targetAmount).replacingOccurrences(of: ".00", with: "")
+        amountField = FinLitFormField(title: L10n.text("Стоимость цели · ₸"), placeholder: "350 000", value: initialAmount, amount: true)
         super.init(title: L10n.text("Ближе к мечте"), detail: L10n.text("Назовите цель и сумму. Каждый шаг к ней будет виден на главном экране."), symbol: "target", action: L10n.text("Сохранить цель"))
     }
 
@@ -316,7 +356,8 @@ final class GoalEditorSheet: FinLitFormSheet {
         datePicker.date = goal.deadline ?? Calendar.current.date(byAdding: .month, value: 3, to: Date()) ?? Date()
         datePicker.isHidden = !deadlineSwitch.isOn
         contentStack.addArrangedSubview(datePicker)
-        addNote(L10n.text("Уже накопленные деньги сохранятся, даже если изменить название или стоимость цели."), symbol: "lock.shield")
+        addNote(isNew ? L10n.text("Новая цель начнётся с нуля. Завершённая цель уже учтена в общей сумме.") :
+            L10n.text("Уже накопленные деньги сохранятся, даже если изменить название или стоимость цели."), symbol: "lock.shield")
     }
 
     override func submit() {
@@ -455,15 +496,18 @@ final class FinLitInputSheet: FinLitFormSheet {
 }
 
 final class FinLitNoticeSheet: FinLitFormSheet {
-    init(title: String, detail: String, symbol: String = "info.circle.fill") {
-        super.init(title: title, detail: detail, symbol: symbol, action: L10n.text("Понятно"))
+    private let onContinue: (() -> Void)?
+
+    init(title: String, detail: String, symbol: String = "info.circle.fill", action: String? = nil, onContinue: (() -> Void)? = nil) {
+        self.onContinue = onContinue
+        super.init(title: title, detail: detail, symbol: symbol, action: action ?? L10n.text("Понятно"))
         sheetPresentationController?.detents = [
             .custom(identifier: .init("notice")) { min(560, $0.maximumDetentValue) }, .large()
         ]
     }
 
     required init?(coder: NSCoder) { fatalError() }
-    override func submit() { dismiss(animated: true) }
+    override func submit() { dismiss(animated: true, completion: onContinue) }
 }
 
 final class AnalyticsCategoryCell: UITableViewCell {

@@ -21,6 +21,14 @@ nonisolated struct CategoryAuditAssessment: Sendable {
     let suggestedCategory: TxCategory
     let needsReview: Bool
     let reason: String
+    var isUncertain: Bool? = nil
+
+    func appliedDuringImport(to transaction: Transaction) -> (Transaction, CategoryAuditAssessment) {
+        let updated = transaction.withCategory(suggestedCategory)
+        let assessment = CategoryAuditAssessment(snapshot: .init(updated),
+            suggestedCategory: suggestedCategory, needsReview: isUncertain ?? needsReview, reason: reason)
+        return (updated, assessment)
+    }
 }
 
 nonisolated struct CategoryReviewRecord: Codable {

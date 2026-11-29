@@ -43,10 +43,11 @@ final class CategoryDetailViewController: UIViewController, UITableViewDataSourc
         tableView.register(TransactionCell.self, forCellReuseIdentifier: "TxCell")
 
         view.addSubview(tableView)
+        let column = view.contentColumn(in: view.safeAreaLayoutGuide)
         NSLayoutConstraint.activate([
             tableView.topAnchor.constraint(equalTo: view.topAnchor),
-            tableView.leadingAnchor.constraint(equalTo: view.leadingAnchor),
-            tableView.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            tableView.leadingAnchor.constraint(equalTo: column.leadingAnchor),
+            tableView.trailingAnchor.constraint(equalTo: column.trailingAnchor),
             tableView.bottomAnchor.constraint(equalTo: view.bottomAnchor),
         ])
     }

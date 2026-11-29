@@ -22,7 +22,7 @@ final class AIConsentViewController: FinLitFormSheet, UIAdaptivePresentationCont
     init(completion: @escaping (Bool) -> Void) {
         self.completion = completion
         super.init(title: L10n.text("Разрешить обработку с AI?"),
-                   detail: L10n.text("Вы сами выбираете, отправлять ли данные внешним AI-сервисам. Без разрешения выписка будет обработана на iPhone локальными правилами."),
+                   detail: L10n.text("Вы сами выбираете, отправлять ли данные внешним AI-сервисам. Без разрешения выписка будет обработана на устройстве локальными правилами."),
                    symbol: "hand.raised.fill", action: L10n.text("Разрешить AI"), actionSymbol: "sparkles")
     }
 

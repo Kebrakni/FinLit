@@ -24,6 +24,7 @@ final class AnalyticsViewController: UIViewController,
     private let resetButton   = UIButton(type: .system)
     private let categoryReviewButton = UIButton(type: .system)
     private let progressOverlay = ImportProgressView()
+    private let header = UIView()
     private let summaryCard   = UIView()
     private let incomeRow     = SummaryRow(icon: "arrow.down", color: .systemGreen, title: L10n.text("Доходы"))
     private let expenseRow    = SummaryRow(icon: "arrow.up", color: .systemRed, title: L10n.text("Расходы"))
@@ -81,6 +82,11 @@ final class AnalyticsViewController: UIViewController,
     override func viewWillAppear(_ animated: Bool) {
         super.viewWillAppear(animated)
         loadAndRender()
+    }
+
+    override func viewDidLayoutSubviews() {
+        super.viewDidLayoutSubviews()
+        tableView.fitTableHeader(header)
     }
 
     // MARK: - Setup
@@ -148,31 +154,28 @@ final class AnalyticsViewController: UIViewController,
         tableView.rowHeight = UITableView.automaticDimension
         tableView.estimatedRowHeight = 88
 
-        view.addSubview(importButton)
-        view.addSubview(resetButton)
-        view.addSubview(statLabel)
-        view.addSubview(summaryCard)
-        view.addSubview(battleBanner)
+        [importButton, resetButton, statLabel, summaryCard, battleBanner].forEach(header.addSubview)
         view.addSubview(tableView)
+        let column = view.contentColumn(in: view.safeAreaLayoutGuide)
 
         NSLayoutConstraint.activate([
-            importButton.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor, constant: 8),
-            importButton.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 16),
-            importButton.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -16),
+            importButton.topAnchor.constraint(equalTo: header.topAnchor, constant: 8),
+            importButton.leadingAnchor.constraint(equalTo: header.leadingAnchor, constant: 16),
+            importButton.trailingAnchor.constraint(equalTo: header.trailingAnchor, constant: -16),
 
             statLabel.topAnchor.constraint(equalTo: importButton.bottomAnchor, constant: 13),
-            statLabel.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 16),
+            statLabel.leadingAnchor.constraint(equalTo: header.leadingAnchor, constant: 16),
             statLabel.trailingAnchor.constraint(lessThanOrEqualTo: resetButton.leadingAnchor, constant: -10),
             statLabel.heightAnchor.constraint(greaterThanOrEqualToConstant: 44),
 
             resetButton.centerYAnchor.constraint(equalTo: statLabel.centerYAnchor),
-            resetButton.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -16),
+            resetButton.trailingAnchor.constraint(equalTo: header.trailingAnchor, constant: -16),
             resetButton.widthAnchor.constraint(equalToConstant: 44),
             resetButton.heightAnchor.constraint(equalToConstant: 44),
 
             summaryCard.topAnchor.constraint(equalTo: statLabel.bottomAnchor, constant: 14),
-            summaryCard.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 16),
-            summaryCard.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -16),
+            summaryCard.leadingAnchor.constraint(equalTo: header.leadingAnchor, constant: 16),
+            summaryCard.trailingAnchor.constraint(equalTo: header.trailingAnchor, constant: -16),
 
             incomeRow.topAnchor.constraint(equalTo: summaryCard.topAnchor, constant: 12),
             incomeRow.leadingAnchor.constraint(equalTo: summaryCard.leadingAnchor, constant: 12),
@@ -188,17 +191,18 @@ final class AnalyticsViewController: UIViewController,
             netRow.bottomAnchor.constraint(equalTo: summaryCard.bottomAnchor, constant: -12),
 
             battleBanner.topAnchor.constraint(equalTo: summaryCard.bottomAnchor, constant: 12),
-            battleBanner.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 16),
-            battleBanner.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -16),
+            battleBanner.leadingAnchor.constraint(equalTo: header.leadingAnchor, constant: 16),
+            battleBanner.trailingAnchor.constraint(equalTo: header.trailingAnchor, constant: -16),
+            battleBanner.bottomAnchor.constraint(equalTo: header.bottomAnchor, constant: -6),
 
             battleLabel.topAnchor.constraint(equalTo: battleBanner.topAnchor, constant: 10),
             battleLabel.bottomAnchor.constraint(equalTo: battleBanner.bottomAnchor, constant: -10),
             battleLabel.leadingAnchor.constraint(equalTo: battleBanner.leadingAnchor, constant: 12),
             battleLabel.trailingAnchor.constraint(equalTo: battleBanner.trailingAnchor, constant: -12),
 
-            tableView.topAnchor.constraint(equalTo: battleBanner.bottomAnchor, constant: 6),
-            tableView.leadingAnchor.constraint(equalTo: view.leadingAnchor),
-            tableView.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            tableView.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor),
+            tableView.leadingAnchor.constraint(equalTo: column.leadingAnchor),
+            tableView.trailingAnchor.constraint(equalTo: column.trailingAnchor),
             tableView.bottomAnchor.constraint(equalTo: view.bottomAnchor),
         ])
     }
@@ -292,10 +296,19 @@ final class AnalyticsViewController: UIViewController,
                 overlapText = L10n.text("весь период")
             }
             setImporting(false)
-            showAlert(
-                title: L10n.text("Новых операций нет"),
-                message: L10n.text("Период {0} уже загружен. Повторяющиеся дни и операции не были добавлены.", String(describing: overlapText))
-            )
+            let title = L10n.text("Новых операций нет")
+            let message = L10n.text("Период {0} уже загружен. Повторяющиеся дни и операции не были добавлены.", overlapText)
+            let ids = Set(result.transactions.map(\.id))
+            let remaining = AppStorage.shared.transactionsForCategoryAudit(statementIDs: ids).count
+            if remaining > 0 {
+                let detail = message + "\n\n" + L10n.text("Операций в очереди на AI-проверку: {0}", String(remaining))
+                let notice = FinLitNoticeSheet(title: title, detail: detail, action: L10n.text("К проверке категорий")) { [weak self] in
+                    self?.showCategoryReview(statementIDs: ids)
+                }
+                present(notice, animated: true)
+            } else {
+                showAlert(title: title, message: message)
+            }
             return
         }
 
@@ -303,73 +316,58 @@ final class AnalyticsViewController: UIViewController,
         Task { [weak self] in
             guard let self else { return }
 
-            var categorizedTransactions = parsedTransactions
-            var aiCategorizedCount = 0
-
+            var assessments: [CategoryAuditAssessment] = []
+            var aiNotice: String?
             if AIPrivacyPreferences().isAllowed {
-                do {
-                    await MainActor.run {
-                        self.progressOverlay.beginEstimatedAIProgress(
-                            totalTransactions: parsedTransactions.count
-                        )
-                    }
-                    let categories = try await OpenRouterCategorizer.shared.categorize(
-                        parsedTransactions,
-                        progress: { [weak self] processed, total in
-                            Task { @MainActor in
-                                self?.progressOverlay.reportRealAIProgress(
-                                    processed: processed,
-                                    total: total
-                                )
-                            }
-                        }
-                    )
-                    categorizedTransactions = parsedTransactions.map { transaction in
-                        return transaction.withCategory(
-                            Categorizer.finalCategory(for: transaction, aiCategory: categories[transaction.id])
-                        )
-                    }
-                    aiCategorizedCount = categories.count
-                } catch {
-                    // Local categorization is deliberately kept as a safe fallback.
-                    print("AI categorization failed: \(error.localizedDescription)")
-                    await MainActor.run {
-                        self.progressOverlay.update(
-                            progress: 0.92,
-                            title: L10n.text("Завершаем обработку"),
-                            detail: AIPrivacyPreferences().isAllowed ? L10n.text("AI недоступен — сохраняем локальный результат") : L10n.text("AI выключен — завершаем обработку локально")
-                        )
+                // On a long statement, spend the first batch on the rows most
+                // likely to benefit before the shared quota or time runs out.
+                let ambiguous = parsedTransactions.filter { $0.category == .other || $0.category == .shopping }
+                let remaining = parsedTransactions.filter { $0.category != .other && $0.category != .shopping }
+                let rows = ambiguous + remaining
+                if !rows.isEmpty {
+                    self.progressOverlay.beginAIProgress(totalTransactions: rows.count)
+                    do {
+                        let result = try await OpenRouterCategorizer.shared.auditCategories(rows,
+                            onBatch: { assessments.append(contentsOf: $0) },
+                            progress: { [weak self] processed, total in
+                                self?.progressOverlay.reportRealAIProgress(processed: processed, total: total)
+                            }, onRequest: { [weak self] batch, count in
+                                self?.progressOverlay.reportWaitingForAI(batch: batch, count: count)
+                            }, timeBudget: nil)
+                        aiNotice = result.errorMessage
+                    } catch {
+                        aiNotice = error.localizedDescription
                     }
                 }
             } else {
-                self.progressOverlay.update(progress: 0.92, title: L10n.text("Локальная обработка"), detail: L10n.text("Категории определены на iPhone"))
+                self.progressOverlay.update(progress: 0.92, title: L10n.text("Локальная обработка"), detail: L10n.text("Категории определены на устройстве"))
             }
 
-            await MainActor.run { [weak self] in
-                self?.progressOverlay.update(
-                    progress: 0.97,
-                    title: L10n.text("Сохраняем результат"),
-                    detail: L10n.text("Обновляем аналитику")
-                )
-                self?.finishImport(
-                    transactions: categorizedTransactions,
-                    fingerprint: fingerprint,
-                    aiCategorizedCount: aiCategorizedCount,
-                    importPlan: importPlan
-                )
+            let byID = Dictionary(assessments.map { ($0.snapshot.id, $0) }, uniquingKeysWith: { first, _ in first })
+            var applied: [CategoryAuditAssessment] = []
+            let categorizedTransactions = parsedTransactions.map { row in
+                guard let assessment = byID[row.id], assessment.snapshot.matches(row) else { return row }
+                let (updated, record) = assessment.appliedDuringImport(to: row)
+                applied.append(record)
+                return updated
             }
+            self.progressOverlay.update(progress: 0.97, title: L10n.text("Сохраняем результат"), detail: L10n.text("Обновляем аналитику"))
+            self.finishImport(transactions: categorizedTransactions, fingerprint: fingerprint,
+                assessments: applied, aiNotice: aiNotice, importPlan: importPlan)
         }
     }
 
     private func finishImport(
         transactions: [Transaction],
         fingerprint: String,
-        aiCategorizedCount: Int,
+        assessments: [CategoryAuditAssessment],
+        aiNotice: String?,
         importPlan: StatementImportPlan
     ) {
         progressOverlay.update(progress: 1, title: L10n.text("Готово"), detail: L10n.text("Аналитика обновлена"))
         AppStorage.shared.markAsImported(fingerprint, plan: importPlan)
         allTransactions = AppStorage.shared.mergeTransactions(transactions)
+        let aiCategorizedCount = AppStorage.shared.saveCategoryAssessments(assessments)
         AppStorage.shared.recalculateAndSaveNet()
         GamificationManager.shared.recordStatementImport(
             eventID: fingerprint,
@@ -386,21 +384,31 @@ final class AnalyticsViewController: UIViewController,
         let mode: String
         if aiCategorizedCount == 0 { mode = L10n.text("Использованы локальные категории") }
         else if aiCategorizedCount < transactions.count { mode = L10n.text("AI проверил {0} из {1} операций; остальные обработаны локально", String(describing: aiCategorizedCount), String(describing: transactions.count)) }
-        else { mode = L10n.text("Категории проверены AI") }
+        else { mode = L10n.text("AI проверил {0} из {1} операций", String(aiCategorizedCount), String(transactions.count)) }
 
         var message = L10n.text("Добавлено {0} транзакций ({1} – {2})\n{3}", String(describing: transactions.count), String(describing: from), String(describing: to), String(describing: mode))
+        if let aiNotice { message += "\n" + aiNotice }
         if importPlan.hasOverlap {
             message += L10n.text("\nПропущено повторяющихся операций: {0}", String(describing: importPlan.skippedTransactionCount))
         }
         message += L10n.text("\nВсего накоплено: {0} транзакций", String(describing: allTransactions.count))
-        let pendingReviews = AppStorage.shared.categoryReviewItems().count
+        let importedIDs = Set(transactions.map(\.id))
+        let pendingReviews = AppStorage.shared.categoryReviewItems().filter { importedIDs.contains($0.id) }.count
         if pendingReviews > 0 {
-            message += L10n.text("\nНужно уточнить категорию: {0}. Откройте «Проверка» в Аналитике.", String(describing: pendingReviews))
+            message += "\n\n" + L10n.text("Категории для уточнения: {0}. При необходимости их можно поправить.", String(pendingReviews))
         }
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) { [weak self] in
             guard let self else { return }
             self.setImporting(false)
-            self.showAlert(title: L10n.text("Выписка добавлена"), message: message)
+            if pendingReviews == 0 {
+                self.showAlert(title: L10n.text("Выписка добавлена"), message: message)
+            } else {
+                let notice = FinLitNoticeSheet(title: L10n.text("Выписка добавлена"), detail: message,
+                    symbol: "checkmark.circle.fill", action: L10n.text("К проверке категорий")) { [weak self] in
+                    self?.openCategoryReview()
+                }
+                self.present(notice, animated: true)
+            }
         }
     }
 
@@ -420,7 +428,11 @@ final class AnalyticsViewController: UIViewController,
     }
 
     @objc private func openCategoryReview() {
-        let review = CategoryReviewViewController()
+        showCategoryReview()
+    }
+
+    private func showCategoryReview(statementIDs: Set<String>? = nil) {
+        let review = CategoryReviewViewController(statementIDs: statementIDs)
         review.onChange = { [weak self] in self?.loadAndRender() }
         navigationController?.pushViewController(review, animated: true)
     }
@@ -486,12 +498,18 @@ final class AnalyticsViewController: UIViewController,
         categoryReviewButton.configuration?.title = pending > 0 ? L10n.text("Проверка · {0}", String(describing: pending)) : L10n.text("Проверка")
         categoryReviewButton.accessibilityLabel = L10n.text("Проверка категорий. Ждут решения: {0}", String(describing: pending))
         categoryReviewButton.isEnabled = !isImporting && !allTransactions.isEmpty
-        tableView.backgroundView = allTransactions.isEmpty ? FinLitEmptyStateView(
-            symbol: "chart.bar.xaxis",
-            title: L10n.text("Ваша история денег"),
-            detail: L10n.text("Добавьте первую выписку — здесь появятся категории, структура расходов и доходы.")
-        ) : nil
+        defer { view.setNeedsLayout() }
         guard !allTransactions.isEmpty else {
+            if tableView.tableFooterView == nil {
+                let empty = FinLitEmptyStateView(
+                    symbol: "chart.bar.xaxis",
+                    title: L10n.text("Ваша история денег"),
+                    detail: L10n.text("Добавьте первую выписку — здесь появятся категории, структура расходов и доходы.")
+                )
+                empty.frame.size.height = 240
+                tableView.tableFooterView = empty
+            }
+            battleLabel.text = nil
             incomeRow.setValue("—")
             expenseRow.setValue("—")
             netRow.setValue("—")
@@ -501,6 +519,7 @@ final class AnalyticsViewController: UIViewController,
             return
         }
 
+        tableView.tableFooterView = nil
         resetButton.isHidden = false
 
         // Диапазон дат
@@ -516,11 +535,12 @@ final class AnalyticsViewController: UIViewController,
         netRow.setValueColor(netSavings >= 0 ? .systemGreen : .systemRed)
 
         // Battle banner
-        battleBanner.isHidden = false
+        let goalStatementSavings = AppStorage.shared.loadGoalStatementSavings()
+        battleBanner.isHidden = netSavings >= 0 && goalStatementSavings == 0
         if netSavings >= 0 {
             battleBanner.backgroundColor = UIColor.systemGreen.withAlphaComponent(0.12)
             battleLabel.textColor = .systemGreen
-            battleLabel.text = L10n.text("+{0} из выписок учтено в цели", String(describing: formatMoneyAbs(netSavings)))
+            battleLabel.text = L10n.text("+{0} из выписок учтено в цели", formatMoneyAbs(goalStatementSavings))
         } else {
             battleBanner.backgroundColor = UIColor.systemOrange.withAlphaComponent(0.12)
             battleLabel.textColor = .systemOrange
@@ -647,12 +667,6 @@ final class ImportProgressView: UIView {
     private let progressView = UIProgressView(progressViewStyle: .default)
     private let estimateLabel = UILabel()
 
-    private var estimationTimer: Timer?
-    private var aiStartedAt: Date?
-    private var estimatedDuration: TimeInterval = 30
-    private var aiTransactionCount = 0
-    private var realProcessedCount = 0
-    private var realProgressFloor = 0.22
     private var displayedProgress = 0.0
 
     override init(frame: CGRect) {
@@ -715,10 +729,11 @@ final class ImportProgressView: UIView {
         [iconBackground, stageLabel, percentLabel, titleLabel, detailLabel, progressView, estimateLabel].forEach(card.addSubview)
         iconBackground.addSubview(symbol)
 
+        let column = contentColumn(in: safeAreaLayoutGuide, padding: 28, maxWidth: 440)
         NSLayoutConstraint.activate([
             card.centerYAnchor.constraint(equalTo: centerYAnchor),
-            card.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 28),
-            card.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -28),
+            card.leadingAnchor.constraint(equalTo: column.leadingAnchor),
+            card.trailingAnchor.constraint(equalTo: column.trailingAnchor),
 
             iconBackground.topAnchor.constraint(equalTo: card.topAnchor, constant: 24),
             iconBackground.leadingAnchor.constraint(equalTo: card.leadingAnchor, constant: 24),
@@ -772,7 +787,6 @@ final class ImportProgressView: UIView {
 
     func update(progress: Double, title: String, detail: String) {
         let value = min(max(progress, 0), 1)
-        if value >= 0.92 { stopEstimation() }
         titleLabel.text = title
         detailLabel.text = detail
         if value < 0.22 {
@@ -783,58 +797,22 @@ final class ImportProgressView: UIView {
         setVisualProgress(value)
     }
 
-    func beginEstimatedAIProgress(totalTransactions: Int) {
-        stopEstimation()
-        aiStartedAt = Date()
-        aiTransactionCount = max(totalTransactions, 1)
-        realProcessedCount = 0
-        realProgressFloor = 0.22
-        estimatedDuration = max(8, Double(aiTransactionCount) * 0.60)
+    func beginAIProgress(totalTransactions: Int) {
         titleLabel.text = L10n.text("AI анализирует операции")
-        detailLabel.text = L10n.text("{0} операций • прогресс приблизительный", String(describing: aiTransactionCount))
-        estimateLabel.text = L10n.text("Обычно около {0}", String(describing: formattedTime(estimatedDuration)))
+        detailLabel.text = L10n.text("AI проверяет категории · 0 из {0}", String(totalTransactions))
         setVisualProgress(0.22)
+    }
 
-        let timer = Timer(timeInterval: 0.25, repeats: true) { [weak self] _ in
-            self?.advanceEstimatedProgress()
-        }
-        estimationTimer = timer
-        RunLoop.main.add(timer, forMode: .common)
+    func reportWaitingForAI(batch: Int, count: Int) {
+        estimateLabel.text = L10n.text("Ждём ответ AI · группа {0} из {1}", String(batch), String(count))
     }
 
     func reportRealAIProgress(processed: Int, total: Int) {
         guard total > 0 else { return }
-        realProcessedCount = max(realProcessedCount, min(processed, total))
-        let fraction = Double(realProcessedCount) / Double(total)
-        realProgressFloor = min(0.92, 0.22 + fraction * 0.70)
-        detailLabel.text = L10n.text("AI подтвердил {0} из {1} операций", String(describing: realProcessedCount), String(describing: total))
-        setVisualProgress(max(displayedProgress, realProgressFloor))
-        if realProcessedCount >= total {
-            stopEstimation()
-            estimateLabel.text = L10n.text("Ответ получен • формируем аналитику")
-        }
-    }
-
-    private func advanceEstimatedProgress() {
-        guard let aiStartedAt else { return }
-        let elapsed = Date().timeIntervalSince(aiStartedAt)
-        let normalized = min(max(elapsed / estimatedDuration, 0), 1)
-        var estimate = 0.22 + normalized * 0.65
-        if elapsed > estimatedDuration {
-            let overtime = min((elapsed - estimatedDuration) / max(estimatedDuration, 1), 1)
-            estimate = 0.87 + overtime * 0.04
-        }
-        setVisualProgress(max(realProgressFloor, min(estimate, 0.91)))
-
-        let remaining = max(estimatedDuration - elapsed, 0)
-        if remaining > 0 {
-            estimateLabel.text = L10n.text("Примерно {0} до завершения", String(describing: formattedTime(remaining)))
-        } else {
-            estimateLabel.text = L10n.text("AI завершает последнюю проверку")
-        }
-        if realProcessedCount == 0 {
-            detailLabel.text = L10n.text("{0} операций • прогресс приблизительный", String(describing: aiTransactionCount))
-        }
+        let fraction = Double(min(processed, total)) / Double(total)
+        detailLabel.text = L10n.text("AI проверил {0} из {1} операций", String(processed), String(total))
+        setVisualProgress(0.22 + fraction * 0.70)
+        estimateLabel.text = L10n.text("Ответ получен • формируем аналитику")
     }
 
     private func setVisualProgress(_ progress: Double) {
@@ -844,24 +822,8 @@ final class ImportProgressView: UIView {
         progressView.setProgress(Float(value), animated: true)
     }
 
-    private func formattedTime(_ interval: TimeInterval) -> String {
-        let seconds = max(Int(ceil(interval)), 1)
-        if seconds < 60 { return L10n.text("{0} сек.", String(describing: seconds))
-        }
-        let minutes = seconds / 60
-        let remainder = seconds % 60
-        return remainder == 0 ? L10n.text("{0} мин.", String(describing: minutes)) : L10n.text("{0} мин. {1} сек.", String(describing: minutes), String(describing: remainder))
-    }
-
-    private func stopEstimation() {
-        estimationTimer?.invalidate()
-        estimationTimer = nil
-        aiStartedAt = nil
-    }
-
     func dismiss() {
         guard superview != nil else { return }
-        stopEstimation()
         UIView.animate(withDuration: 0.2, animations: { self.alpha = 0 }) { _ in
             self.removeFromSuperview()
             self.progressView.progress = 0

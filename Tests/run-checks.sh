@@ -17,9 +17,11 @@ cp -R FinLit/en.lproj FinLit/ru.lproj "$check_dir/"
 "$check_dir/core"
 "${compiler[@]}" "${common[@]}" FinLit/Kaspi.swift Tests/StatementParserChecks.swift -o "$check_dir/parser"
 "$check_dir/parser"
+"${compiler[@]}" "${common[@]}" FinLit/Kaspi.swift Tests/StatementPDFChecks.swift -o "$check_dir/pdf"
+"$check_dir/pdf"
 "${compiler[@]}" "${common[@]}" FinLit/AppearancePreferences.swift FinLit/BattleModels.swift FinLit/Storage.swift FinLit/Gamification.swift Tests/LocalizationChecks.swift -o "$check_dir/localization"
 "$check_dir/localization"
-node --test Tests/category-policy.test.cjs Tests/category-audit.test.cjs Tests/api-validation.test.cjs Tests/chat-quota.test.cjs
+node --test Tests/category-policy.test.cjs Tests/category-audit.test.cjs Tests/api-validation.test.cjs Tests/chat-quota.test.cjs Tests/ai-capacity.test.cjs
 node --check functions/category-audit.js
 node --check functions/index.js
 node --check openrouter-proxy/server.js

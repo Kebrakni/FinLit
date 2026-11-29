@@ -76,6 +76,7 @@ final class OpenRouterCategorizer {
     private struct Category: Decodable {
         let id: String
         let category: String
+        let aiReviewed: Bool?
     }
 
     struct ReviewChange {
@@ -150,11 +151,35 @@ final class OpenRouterCategorizer {
         let errorMessage: String?
     }
 
+    struct SharedAIStatus: Decodable {
+        let dailyLimit: Int
+        let remainingRequests: Int
+        let resetsAt: Date
+        let availableAt: Date?
+    }
+
+    func sharedAIStatus() async throws -> SharedAIStatus {
+        var request = URLRequest(url: try configuredEndpoint(path: "/api/ai-status"))
+        request.timeoutInterval = 15
+        let (data, response) = try await session.data(for: request)
+        guard let http = response as? HTTPURLResponse, http.statusCode == 200 else { throw APIError.invalidResponse }
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .custom { decoder in
+            let dates = ISO8601DateFormatter()
+            dates.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+            let value = try decoder.singleValueContainer().decode(String.self)
+            guard let date = dates.date(from: value) else { throw APIError.invalidResponse }
+            return date
+        }
+        return try decoder.decode(SharedAIStatus.self, from: data)
+    }
+
     private struct CategoryAuditResponse: Decodable {
         struct Assessment: Decodable {
             let id: String
             let category: String
             let needsReview: Bool
+            let uncertain: Bool?
             let reason: String
         }
         let assessments: [Assessment]
@@ -165,20 +190,29 @@ final class OpenRouterCategorizer {
     func auditCategories(
         _ transactions: [Transaction],
         onBatch: ([CategoryAuditAssessment]) -> Void,
-        progress: ((Int, Int) -> Void)? = nil
+        progress: ((Int, Int) -> Void)? = nil,
+        onRequest: ((Int, Int) -> Void)? = nil,
+        timeBudget: Duration? = .seconds(100)
     ) async throws -> CategoryAuditRun {
+        try requireAIConsent()
+        let clock = ContinuousClock()
+        let deadline = timeBudget.map { clock.now + $0 }
         var checked = 0
         for start in stride(from: 0, to: transactions.count, by: 40) {
             try Task.checkCancellation()
             let batch = Array(transactions[start..<min(start + 40, transactions.count)])
             do {
+                let remaining = deadline.map { clock.now.duration(to: $0) } ?? .seconds(45)
+                guard remaining >= .seconds(5) else { throw URLError(.timedOut) }
+                let timeout = min(remaining, .seconds(45))
                 let endpoint = try configuredEndpoint(path: "/api/category-audit")
                 var request = URLRequest(url: endpoint)
                 request.httpMethod = "POST"
-                request.timeoutInterval = 90
+                request.timeoutInterval = Double(timeout.components.seconds) + Double(timeout.components.attoseconds) / 1e18
                 request.setValue("application/json", forHTTPHeaderField: "Content-Type")
                 request.httpBody = try JSONEncoder().encode(Request(transactions: Self.inputTransactions(batch)))
-                let (data, response) = try await dataWithAIConsent(for: request)
+                onRequest?(start / 40 + 1, (transactions.count + 39) / 40)
+                let (data, response) = try await dataWithAIConsent(for: request, deadline: timeout)
                 guard let response = response as? HTTPURLResponse else { throw APIError.invalidResponse }
                 guard (200..<300).contains(response.statusCode) else { throw Self.serverError(data, status: response.statusCode) }
                 let decoded = try decoder.decode(CategoryAuditResponse.self, from: data)
@@ -191,9 +225,11 @@ final class OpenRouterCategorizer {
                     let evidence = Categorizer.evidence(merchant: original.merchant, details: original.details)
                     let category = manual ?? evidence?.category ?? proposed
                     let reason = evidence != nil && category != proposed ? evidence!.reason : item.reason
+                    let uncertain = manual == nil && evidence == nil && ((item.uncertain ?? item.needsReview) || category == .other)
                     return CategoryAuditAssessment(snapshot: .init(original), suggestedCategory: category,
-                        needsReview: category != original.category || (manual == nil && evidence == nil && (item.needsReview || category == .other)),
-                        reason: Self.assistantDisplayText(reason.isEmpty ? L10n.text("Назначение платежа нужно уточнить у вас.") : String(reason.prefix(300))))
+                        needsReview: category != original.category || uncertain,
+                        reason: Self.assistantDisplayText(reason.isEmpty ? L10n.text("Назначение платежа нужно уточнить у вас.") : String(reason.prefix(300))),
+                        isUncertain: uncertain)
                 }
                 guard !results.isEmpty else { throw APIError.invalidResponse }
                 try Task.checkCancellation()
@@ -202,8 +238,10 @@ final class OpenRouterCategorizer {
                 progress?(checked, transactions.count)
             } catch {
                 if Task.isCancelled || error is CancellationError { throw CancellationError() }
-                if checked == 0 { throw error }
-                return CategoryAuditRun(checkedCount: checked, errorMessage: error.localizedDescription)
+                let timedOut = (error as? URLError)?.code == .timedOut
+                if checked == 0 && !timedOut { throw error }
+                let message = timedOut ? L10n.text("AI не успел ответить. Уже полученные категории сохранены.") : error.localizedDescription
+                return CategoryAuditRun(checkedCount: checked, errorMessage: message)
             }
         }
         return CategoryAuditRun(checkedCount: checked, errorMessage: nil)
@@ -219,13 +257,25 @@ final class OpenRouterCategorizer {
         guard consentProvider() else { throw APIError.aiConsentRequired }
     }
 
-    private func dataWithAIConsent(for request: URLRequest) async throws -> (Data, URLResponse) {
+    private func dataWithAIConsent(for request: URLRequest, deadline: Duration? = nil) async throws -> (Data, URLResponse) {
         try Task.checkCancellation()
         try requireAIConsent()
         var request = request
         request.setValue(AIPrivacyPreferences.version, forHTTPHeaderField: "X-Tengely-AI-Consent")
         request.setValue(L10n.language.rawValue, forHTTPHeaderField: "X-Tengely-Language")
-        return try await session.data(for: request)
+        guard let deadline else { return try await session.data(for: request) }
+        let authorizedRequest = request
+        let session = self.session
+        return try await withThrowingTaskGroup(of: (Data, URLResponse).self) { group in
+            group.addTask { try await session.data(for: authorizedRequest) }
+            group.addTask {
+                try await Task.sleep(for: deadline)
+                throw URLError(.timedOut)
+            }
+            defer { group.cancelAll() }
+            guard let response = try await group.next() else { throw CancellationError() }
+            return response
+        }
     }
 
     func cancelAIRequests() {
@@ -716,10 +766,11 @@ final class OpenRouterCategorizer {
 
         let result = try decoder.decode(Response.self, from: data)
         let decisions = result.categories.reduce(into: [String: TxCategory]()) { output, item in
-            if let category = TxCategory(aiCode: item.category) { output[item.id] = category }
+            if item.aiReviewed != false, let category = TxCategory(aiCode: item.category) { output[item.id] = category }
         }
         return transactions.reduce(into: [:]) { output, transaction in
-            output[transaction.id] = Categorizer.finalCategory(for: transaction, aiCategory: decisions[transaction.id])
+            guard let decision = decisions[transaction.id] else { return }
+            output[transaction.id] = Categorizer.finalCategory(for: transaction, aiCategory: decision)
         }
     }
 
@@ -768,6 +819,9 @@ final class OpenRouterCategorizer {
         let envelope = try? JSONDecoder().decode(Envelope.self, from: data)
         if envelope?.code == "DAILY_CHAT_LIMIT" {
             return .dailyChatLimit(envelope?.error ?? L10n.text("Дневной лимит AI-чата исчерпан. Он обновится в 00:00 по времени Алматы."))
+        }
+        if status == 429 {
+            return .server(status, L10n.text("Общий лимит AI временно занят. В Настройках → Лимиты AI можно проверить доступность."))
         }
         return .server(status, envelope?.error ?? envelope?.message ?? L10n.text("AI-сервер вернул ошибку HTTP {0}", String(describing: status)))
     }

@@ -49,7 +49,7 @@ struct AIClientChecks {
         precondition(!localHelp.reply.isEmpty && AIProtocol.calls == 0 && identityCalls == 0)
         AIProtocol.handler = { _, _ in (429, Data(#"{"error":"Временный лимит"}"#.utf8)) }
         do { _ = try await client.categorize(rows); preconditionFailure("Expected 429") }
-        catch { precondition(error.localizedDescription == "Временный лимит") }
+        catch { precondition(error.localizedDescription == L10n.text("Общий лимит AI временно занят. В Настройках → Лимиты AI можно проверить доступность.")) }
         precondition(AIProtocol.calls == 1, "Do not send every annual-statement batch after rate limiting")
         for status in [401, 403, 502, 503, 504] {
             AIProtocol.calls = 0
@@ -102,9 +102,35 @@ struct AIClientChecks {
             }
             return (200, try JSONSerialization.data(withJSONObject: ["assessments": assessments]))
         }
-        let audit = try await client.auditCategories(Array(rows.prefix(85)), onBatch: { audited.append(contentsOf: $0) })
-        precondition(audit.checkedCount == 40 && audit.errorMessage == "Limit" && AIProtocol.calls == 2)
+        var requestedBatches: [Int] = []
+        var completedCounts: [Int] = []
+        let audit = try await client.auditCategories(Array(rows.prefix(85)), onBatch: { audited.append(contentsOf: $0) },
+            progress: { checked, _ in completedCounts.append(checked) },
+            onRequest: { batch, total in
+                precondition(total == 3)
+                requestedBatches.append(batch)
+            })
+        precondition(audit.checkedCount == 40 && audit.errorMessage == L10n.text("Общий лимит AI временно занят. В Настройках → Лимиты AI можно проверить доступность.") && AIProtocol.calls == 2)
+        precondition(requestedBatches == [1, 2] && completedCounts == [40])
         precondition(audited.count == 40 && audited.allSatisfy { $0.snapshot.amount == -100 && $0.needsReview }, "Changed categories always require confirmation; model amounts are ignored")
+        AIProtocol.calls = 0
+        let fullStatement = (0..<73).map { index in
+            index < 61
+                ? Transaction(id: String(index), date: Date(), amount: -100, merchant: "Example", details: "Transfers Example", category: .transfers)
+                : rows[index]
+        }
+        AIProtocol.handler = { request, batch in
+            precondition(request.url!.path.hasSuffix("/api/category-audit"))
+            let start = (batch - 1) * 40
+            let assessments = (start..<min(start + 40, 73)).map { index in
+                ["id": String(index), "category": "cafes", "needsReview": false, "reason": "Cafe"] as [String: Any]
+            }
+            return (200, try JSONSerialization.data(withJSONObject: ["assessments": assessments]))
+        }
+        var fullAssessments: [CategoryAuditAssessment] = []
+        let fullAudit = try await client.auditCategories(fullStatement, onBatch: { fullAssessments += $0 }, timeBudget: nil)
+        precondition(fullAudit.checkedCount == 73 && AIProtocol.calls == 2)
+        precondition(fullAssessments.prefix(61).allSatisfy { $0.suggestedCategory == .transfers })
         AIProtocol.calls = 0
         AIProtocol.handler = { _, _ in
             (200, Data(#"{"assessments":[{"id":"invented","category":"cafes","needsReview":false,"reason":""}]}"#.utf8))
