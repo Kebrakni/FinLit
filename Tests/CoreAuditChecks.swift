@@ -66,6 +66,7 @@ struct CoreAuditChecks {
         precondition(storage.mergeTransactions([one, one]).count == 1, "Deduplicate IDs within a batch, not just against stored rows")
         precondition(storage.mergeTransactions(parsed.transactions).count == 2)
         precondition(storage.mergeTransactions(parsed.transactions).count == 2)
+        try checkProgressBackup(transaction: one)
 
         let reviewDefaults = AuditDefaults()
         let reviewStore = AppStorage(defaults: reviewDefaults)
@@ -218,5 +219,40 @@ struct CoreAuditChecks {
             print("Bundled PDF: \(sample.transactions.count) rows; no personal content printed")
         }
         print("PASS: statement issuer/language checks, appearance persistence, parser multiplicity/wrapping/errors, stable IDs, safe storage, overlap, boundaries, membership merge, review rewards")
+    }
+
+    private static func checkProgressBackup(transaction: Transaction) throws {
+        let source = AuditDefaults()
+        let storage = AppStorage(defaults: source)
+        storage.saveGoal(Goal(title: "Bicycle", targetAmount: 80_000, savedAmount: 12_500, deadline: nil))
+        storage.mergeTransactions([transaction])
+        LearnedCategoryRules.confirm(merchant: "Test Coffee", details: "Purchases Test Coffee", category: .cafes, defaults: source)
+        GamificationManager(defaults: source).markActivity(date: transaction.date)
+        AIPrivacyPreferences(defaults: source).set(.allowed)
+        source.set("private-room", forKey: "battle_room_id")
+
+        let data = try JSONEncoder().encode(ProgressBackup(defaults: source))
+        let backup = try JSONDecoder().decode(ProgressBackup.self, from: data)
+        let target = AuditDefaults()
+        let restored = AppStorage(defaults: target)
+        restored.saveGoal(Goal(title: "Old goal", targetAmount: 20_000, savedAmount: 0, deadline: nil))
+        restored.mergeTransactions([Transaction(date: transaction.date, amount: 10, merchant: "Old row", details: "", category: .other)])
+        try backup.restore(into: target)
+        restored.reloadAfterBackup()
+        precondition(restored.loadGoal().title == "Bicycle" && restored.loadGoal().savedAmount == 12_500)
+        precondition(restored.loadAllTransactions().map(\.id) == [transaction.id])
+        precondition(LearnedCategoryRules.manualCategory(for: "Test Coffee", details: "Purchases Test Coffee", defaults: target) == .cafes)
+        precondition(source.data(forKey: GamificationManager.profileKey) == target.data(forKey: GamificationManager.profileKey))
+        precondition(!AIPrivacyPreferences(defaults: target).isAllowed)
+        precondition(target.string(forKey: "battle_room_id") == nil)
+
+        let invalid = AuditDefaults()
+        invalid.set(Data("not a goal".utf8), forKey: AppStorage.backupBlobKeys[0])
+        do {
+            try ProgressBackup(defaults: invalid).restore(into: target)
+            preconditionFailure("Invalid backup must be rejected before changing existing data")
+        } catch {
+            precondition(restored.loadGoal().title == "Bicycle")
+        }
     }
 }

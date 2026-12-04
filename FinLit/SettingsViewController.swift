@@ -25,7 +25,7 @@ final class SettingsViewController: UITableViewController {
     }
 
     override func tableView(_ tableView: UITableView, numberOfRowsInSection section: Int) -> Int {
-        [0, 2, 5].contains(section) ? 2 : 1
+        [0, 1, 2, 5].contains(section) ? 2 : 1
     }
 
     override func tableView(_ tableView: UITableView, titleForHeaderInSection section: Int) -> String? {
@@ -35,7 +35,6 @@ final class SettingsViewController: UITableViewController {
     override func tableView(_ tableView: UITableView, titleForFooterInSection section: Int) -> String? {
         switch section {
         case 0: return L10n.text("Выбор сохраняется. Режим «Системная» автоматически следует светлой или тёмной теме устройства.")
-        case 1: return L10n.text("Привязка Apple и Google пока недоступна. Выписки, цели и история чата сохраняются на этом устройстве.")
         case 2: return AIPrivacyPreferences().isAllowed ? L10n.text("Разрешение можно отозвать в любой момент. Новые данные перестанут отправляться в AI.") : L10n.text("AI выключен. Доступны локальная обработка выписок, аналитика и ручные исправления.")
         default: return nil
         }
@@ -69,10 +68,15 @@ final class SettingsViewController: UITableViewController {
             content.secondaryText = L10n.language.name
             content.image = UIImage(systemName: "globe")
             cell.accessoryType = .disclosureIndicator
-        case 1:
+        case 1 where indexPath.row == 0:
             content.text = UserDefaults.standard.string(forKey: "battle_my_name") ?? L10n.text("Локальный профиль")
             content.secondaryText = L10n.text("На этом устройстве")
             content.image = UIImage(systemName: "person.crop.circle")
+            cell.accessoryType = .disclosureIndicator
+        case 1:
+            content.text = L10n.text("Резервная копия iCloud")
+            content.secondaryText = L10n.text("Сохранение и восстановление прогресса")
+            content.image = UIImage(systemName: "icloud")
             cell.accessoryType = .disclosureIndicator
         case 2:
             if indexPath.row == 0 {
@@ -126,11 +130,17 @@ final class SettingsViewController: UITableViewController {
                 popover.sourceRect = tableView.rectForRow(at: indexPath)
             }
             present(sheet, animated: true)
-        case 1:
+        case 1 where indexPath.row == 0:
             present(FinLitNoticeSheet(
                 title: L10n.text("Ваш профиль"),
-                detail: L10n.text("Выписки, цели, оформление и история чата сохраняются на этом устройстве. В битвах используется ваш игровой профиль.\n\nApple и Google пока не подключены: вход и перенос данных между устройствами ещё недоступны.")
+                detail: L10n.text("В битвах используется ваш игровой профиль. Чтобы восстановить личный прогресс после переустановки, включите резервную копию iCloud в настройках Tengely.")
             ), animated: true)
+        case 1:
+            let controller = CloudBackupViewController(
+                canRestore: { [weak self] in self?.canRestoreProgress == true },
+                onRestore: { [weak self] in self?.refreshAfterRestore() }
+            )
+            navigationController?.pushViewController(controller, animated: true)
         case 2:
             if indexPath.row == 0 {
                 Task { @MainActor [weak self] in
@@ -150,6 +160,24 @@ final class SettingsViewController: UITableViewController {
             let address = L10n.language == .russian ? "https://finlit-9b600.web.app/support#ru" : "https://finlit-9b600.web.app/support"
             if let url = URL(string: address) { UIApplication.shared.open(url) }
         default: break
+        }
+    }
+
+    private var canRestoreProgress: Bool {
+        let screens = tabBarController?.viewControllers?.flatMap {
+            ($0 as? UINavigationController)?.viewControllers ?? [$0]
+        } ?? []
+        return !screens.contains {
+            ($0 as? AnalyticsViewController)?.isImporting == true || ($0 as? CategoryReviewViewController)?.isScanning == true
+        }
+    }
+
+    private func refreshAfterRestore() {
+        guard let tabs = tabBarController, let navigation = navigationController else { return }
+        // Keep the backup screen open so it can display the result. Reopen
+        // the three data screens with fresh state on the next tab selection.
+        tabs.viewControllers?.compactMap { $0 as? UINavigationController }.filter { $0 !== navigation }.forEach {
+            $0.popToRootViewController(animated: false)
         }
     }
 

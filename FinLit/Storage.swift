@@ -42,6 +42,35 @@ final class AppStorage {
         var existingFirstDayIDs: Set<String>
     }
 
+    static var backupBlobKeys: [String] {
+        let storage = shared
+        return [storage.goalKey, storage.goalCycleKey, storage.challengesKey,
+                storage.allTransactionsKey, storage.aiChatMessagesKey, storage.categoryReviewsKey]
+    }
+
+    static var backupListKeys: [String] { [shared.fingerprintsKey, shared.importedDaysKey] }
+
+    static func isValidBackup(_ blobs: [String: Data]) -> Bool {
+        let storage = shared
+        let decoder = JSONDecoder()
+        func accepts<T: Decodable>(_ type: T.Type, _ key: String) -> Bool {
+            guard let data = blobs[key] else { return true }
+            return (try? decoder.decode(type, from: data)) != nil
+        }
+        return accepts(Goal.self, storage.goalKey)
+            && accepts(GoalCycle.self, storage.goalCycleKey)
+            && accepts([Challenge].self, storage.challengesKey)
+            && accepts([Transaction].self, storage.allTransactionsKey)
+            && accepts([AIChatMessage].self, storage.aiChatMessagesKey)
+            && accepts([String: CategoryReviewRecord].self, storage.categoryReviewsKey)
+    }
+
+    func reloadAfterBackup() {
+        cachedTransactions = nil
+        recalculateAndSaveNet()
+        NotificationCenter.default.post(name: .transactionsUpdated, object: nil)
+    }
+
     private func loadGoalCycle() -> GoalCycle {
         if let data = defaults.data(forKey: goalCycleKey),
            let cycle = try? JSONDecoder().decode(GoalCycle.self, from: data) { return cycle }

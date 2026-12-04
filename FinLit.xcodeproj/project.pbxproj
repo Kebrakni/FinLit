@@ -23,6 +23,7 @@
 			membershipExceptions = (
 				gold_statement.pdf,
 				Info.plist,
+				Tengely.entitlements,
 			);
 			target = 8AB529602F79404B00E6523A /* FinLit */;
 		};
@@ -123,6 +124,11 @@
 				TargetAttributes = {
 					8AB529602F79404B00E6523A = {
 						CreatedOnToolsVersion = 26.4;
+						SystemCapabilities = {
+							com.apple.iCloud = {
+								enabled = 1;
+							};
+						};
 					};
 				};
 			};
@@ -219,6 +225,7 @@
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
+				CODE_SIGN_ENTITLEMENTS = FinLit/Tengely.entitlements;
 				CODE_SIGN_STYLE = Automatic;
 				CURRENT_PROJECT_VERSION = 1;
 				DEVELOPMENT_TEAM = DR4FAR49WF;
@@ -251,6 +258,7 @@
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
+				CODE_SIGN_ENTITLEMENTS = FinLit/Tengely.entitlements;
 				CODE_SIGN_STYLE = Automatic;
 				CURRENT_PROJECT_VERSION = 1;
 				DEVELOPMENT_TEAM = DR4FAR49WF;

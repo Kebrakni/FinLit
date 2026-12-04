@@ -153,7 +153,7 @@ final class GamificationManager {
     static let shared = GamificationManager()
     static let updatedNotification = Notification.Name("finlit.gamification.updated")
 
-    private let profileKey = "gamification_profile_v1"
+    static let profileKey = "gamification_profile_v1"
     private let defaults: UserDefaults
     private let encoder = JSONEncoder()
     private let decoder = JSONDecoder()
@@ -161,13 +161,25 @@ final class GamificationManager {
 
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
-        if let data = defaults.data(forKey: profileKey),
+        if let data = defaults.data(forKey: Self.profileKey),
            let value = try? decoder.decode(GamificationProfile.self, from: data) {
             profile = value
         } else {
             profile = GamificationProfile()
         }
         pruneOldData()
+    }
+
+    static func isValidBackup(_ data: Data?) -> Bool {
+        guard let data else { return true }
+        return (try? JSONDecoder().decode(GamificationProfile.self, from: data)) != nil
+    }
+
+    func reloadAfterBackup() {
+        profile = defaults.data(forKey: Self.profileKey)
+            .flatMap { try? decoder.decode(GamificationProfile.self, from: $0) } ?? GamificationProfile()
+        pruneOldData()
+        NotificationCenter.default.post(name: Self.updatedNotification, object: nil)
     }
 
     @discardableResult
@@ -712,7 +724,7 @@ private extension GamificationManager {
 
     func save() {
         guard let data = try? encoder.encode(profile) else { return }
-        defaults.set(data, forKey: profileKey)
+        defaults.set(data, forKey: Self.profileKey)
     }
 }
 

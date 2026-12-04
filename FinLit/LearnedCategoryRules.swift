@@ -6,6 +6,7 @@ nonisolated enum LearnedCategoryRules {
     private static let manualKey = "manual_merchant_categories_v2"
     private static let suggestionKey = "suggested_merchant_categories_v2"
     private static let contextualKey = "confirmed_merchant_categories_v3"
+    static var backupKeys: [String] { [legacyKey, manualKey, suggestionKey, contextualKey] }
     private static let ignoredKeys: Set<String> = [
         "kaspi", "kaspi gold", "payment", "purchase", "покупка", "перевод", "прочее", "other"
     ]

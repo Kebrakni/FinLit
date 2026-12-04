@@ -14,6 +14,7 @@ final class CategoryReviewViewController: UITableViewController {
     private let scanButton = UIButton(type: .system)
     private var task: Task<Void, Never>?
     private var runID: UUID?
+    var isScanning: Bool { runID != nil }
     var onChange: (() -> Void)?
 
     init(statementIDs: Set<String>? = nil) {
